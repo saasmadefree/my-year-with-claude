@@ -1,0 +1,9 @@
+__pycache__/
+*.zip
+stats.json
+bilan.json
+recap.json
+*.html
+!mon-annee-avec-claude/assets/gabarit.html
+!my-year-with-claude/assets/template.html
+.DS_Store

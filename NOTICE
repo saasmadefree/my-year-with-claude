@@ -1,0 +1,9 @@
+The code in this repository is under the MIT licence (see LICENSE).
+
+Not covered by that licence:
+- the Pixl character and its images, embedded in mon-annee-avec-claude/assets/gabarit.html and
+  my-year-with-claude/assets/template.html;
+- the names and logos of La Minute IA and Five Minute AI.
+
+You may use them unchanged inside this skill, including in recaps you make and share. To reuse
+Pixl elsewhere, ask first in an issue on this repository.
