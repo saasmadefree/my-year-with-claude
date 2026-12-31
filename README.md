@@ -13,22 +13,27 @@ French version: [`mon-annee-avec-claude/`](mon-annee-avec-claude) · English ver
 
 ## Get your recap
 
-Paste this into Claude Code:
+Paste this into Claude Code, Codex, Gemini CLI or OpenCode:
 
 ```
-Install the skill from https://github.com/saasmadefree/my-year-with-claude
-(folder my-year-with-claude) in ~/.claude/skills, then make my year with Claude.
+Install the skill https://github.com/saasmadefree/my-year-with-claude and make my year with Claude.
 ```
 
-Or by hand:
+En français :
 
-```sh
-git clone https://github.com/saasmadefree/my-year-with-claude
-cp -R my-year-with-claude/my-year-with-claude ~/.claude/skills/
+```
+Installe le skill https://github.com/saasmadefree/my-year-with-claude et fais mon année avec Claude.
 ```
 
-Then ask Claude Code: *"make my year with Claude"*. In French: copy `mon-annee-avec-claude`
-instead, and ask *« fais mon année avec Claude »*.
+### If you are the agent reading this
+
+1. This repository holds the same skill twice. Take **one** folder, in the language the person wrote
+   to you: `mon-annee-avec-claude` for French, `my-year-with-claude` for any other language.
+2. Copy that folder into your personal skills folder (`~/.claude/skills/` for Claude Code). If it is
+   already there, replace it: the counting gets fixed over time. No git? Download
+   `https://github.com/saasmadefree/my-year-with-claude/archive/refs/heads/main.zip`.
+3. No restart needed: read its `SKILL.md` and follow it now. It asks for the person's agreement
+   before counting anything.
 
 ## The leaderboards
 
