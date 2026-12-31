@@ -38,8 +38,8 @@ class Tarifs(unittest.TestCase):
         self.assertEqual(collecter.tarif_claude("claude-opus-4-1-20250805"), ((15, 75, 1.5), True))
 
     def test_version_inconnue_prend_la_precedente(self):
-        tarif, exact = collecter.tarif_claude("claude-fable-5-2")
-        self.assertEqual(tarif, collecter.TARIFS_CLAUDE["fable-5-1"])
+        tarif, exact = collecter.tarif_claude("claude-fable-5-9")
+        self.assertEqual(tarif, collecter.TARIFS_CLAUDE["fable-5-2"])
         self.assertFalse(exact)
 
     def test_pas_un_modele_claude(self):
