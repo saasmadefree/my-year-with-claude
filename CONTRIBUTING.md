@@ -24,7 +24,7 @@ are fine.
 
 ## A counting fix, step by step
 
-1. Write the failing case in `tests/test_jetons.py`: a few transcript lines, the number you
+1. Write the failing case in `tests/test_jetons.py` (Claude Code) or `tests/test_agents.py` (the other agents, the cards): a few transcript lines, the number you
    expect. Strip anything private from them (paths, prompts, client names).
 2. Fix `collecter.py` until the test passes: `python3 -m unittest discover tests`.
 3. Run `python3 construire.py` and commit the English copy with your change.
@@ -39,5 +39,5 @@ are fine.
   (`leaderboard.py`), and it runs only with `--envoyer` / `--send`, after the person said yes.
 - `classement.py` sends four numbers and the language, nothing more. A change that adds a
   field to what it sends needs a very good reason in the PR.
-- Only counts and short replies go into `stats.json`. The private messages it does keep for the
-  jokes stay under `matiere_privee`, and the skill tells Claude what never to show.
+- Only counts go into `stats.json`: no typed text, no project name, no command argument. Short replies
+  are counted by family ("green light", "keep going"). `tests/test_confidentialite.py` checks it.

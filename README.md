@@ -1,8 +1,9 @@
 # My year with Claude
 
 A Claude Code skill that turns a year of coding-agent use into an animated recap, story by story:
-your messages, your hours, your projects, the replies you type a thousand times, the tokens Claude
-burned and what they would have cost at API prices. Pixl, a small robot, roasts you along the way.
+a quiz, the holidays you worked, your patience hour by hour, a month-by-month race between your
+agents, your tokens printed as a pile of paper, the bill at API prices, a bingo and your four-letter
+type. 14 cards, a joke on each, an image to share. Pixl, a small robot, roasts you along the way.
 
 It reads Claude Code, Codex, Gemini CLI and OpenCode. Everything runs on your machine: the script
 reads `~/.claude` (and the other agents' folders) and writes one JSON file. Nothing leaves it
@@ -46,13 +47,18 @@ writes the jokes, and is told never to invent a number.
 |---|---|
 | Messages, hours, days, projects, repeated replies | `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, Gemini CLI and OpenCode logs, the whole year |
 | Tools, commits, interruptions, tokens | Claude Code transcripts in `~/.claude/projects/**/*.jsonl` |
+| Codex, Gemini CLI and OpenCode tokens | `~/.codex/sessions` (compressed `.jsonl.zst` files included), `~/.gemini/tmp/*/chats`, OpenCode's database |
 | Tokens before the oldest transcript | `~/.claude/stats-cache.json`, the totals Claude Code keeps itself |
 | Cost at API prices | tokens × the public price list in `TARIFS_CLAUDE` and `TARIFS_OPENAI` |
 
 Details that matter, all covered by tests:
 
 - Claude Code writes one line per content block of a reply, each carrying the same `usage`. A reply
-  is counted once, by its message id.
+  is counted once, by its message id, even when a resumed session copies it into another file.
+- A resumed or forked Codex session starts from its parent's running total. The calls are added up one
+  by one instead of reading that total.
+- Codex compresses old sessions. Reading them takes Python 3.14, the `zstandard` package, the `zstd`
+  command or a recent Node; if none is there, the script says how many sessions it skipped.
 - Cache writes are split into 5-minute (input × 1.25) and 1-hour (input × 2) writes.
 - A model missing from the price list takes the price of the version just before it, and the recap
   says "about".

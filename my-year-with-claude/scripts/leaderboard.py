@@ -77,16 +77,20 @@ def score(stats):
         jetons, cout, periodes = 0, 0, []
     codex = s.get("codex_sessions") or {}
     jetons_codex = (codex.get("jetons") or {}).get("total") or 0
-    total = jetons + jetons_codex
+    autres = [a for a in (s.get("autres_agents") or {}).values() if a]  # Gemini CLI, OpenCode
+    jetons_autres = sum(a["jetons"]["total"] for a in autres)
+    total = jetons + jetons_codex + jetons_autres
     mois = set()
     for du, au in periodes:
         mois |= mois_entre(du, au)
+    for a in [codex] + autres:  # un mois passé seulement avec un autre agent compte aussi
+        mois |= {(int(m[:4]), int(m[5:7])) for m in a.get("jetons_par_mois") or {}}
     agent = "claude-code"
     if total and jetons_codex / total >= 0.5:
         agent = "codex"
-    elif total and jetons_codex / total >= 0.1:
+    elif total and (jetons_codex + jetons_autres) / total >= 0.1:
         agent = "mixed"
-    return {"tokens": int(total), "costUsd": int(round(cout + (codex.get("cout_au_tarif_api_usd") or 0))),
+    return {"tokens": int(total), "costUsd": int(round(cout + sum(a.get("cout_au_tarif_api_usd") or 0 for a in [codex] + autres))),
             "months": max(1, min(12, len(mois))), "agent": agent, "lang": LANGUE}
 
 

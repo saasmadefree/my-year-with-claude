@@ -2,8 +2,8 @@
 """Compte une année d'agents de code en ligne de commande : Claude Code, Codex, Gemini CLI, OpenCode.
 Counts a year of command-line coding agents: Claude Code, Codex, Gemini CLI, OpenCode.
 
-Tout reste sur la machine : le script lit ~/.claude et écrit un fichier JSON.
-Everything stays on the machine: it reads ~/.claude and writes one JSON file.
+Le script compte localement. Un agent distant peut recevoir les agrégats.
+The script counts locally. A remote agent may receive the aggregates.
 English flags: --year, --since, --fast, --out, --hide-projects.
 
     python3 collecter.py --sortie stats.json            # année en cours
@@ -16,6 +16,8 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from multiprocessing import Pool
 
@@ -24,26 +26,10 @@ from multiprocessing import Pool
 LANGUE = "fr"
 
 HOME = os.path.expanduser("~")
-CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(HOME, ".claude"))
-
-MOTS = re.compile(r"[a-zàâäçéèêëîïôöùûüÿœ]{3,}")
-VIDES = set("""
-les des une que qui est pas pour dans sur avec par plus tout fait faire ça cela
-mais aussi comme être avoir sont ont elle ils nous vous mon ton son mes tes ses
-cette ces aux lui même bien très peut dois doit faut donc alors car quand tous
-toutes leur leurs sans sous entre vers chez encore déjà ici là oui non moi toi
-est-ce veux peux vais vas été était suis j'ai c'est qu'il qu'on n'est the and
-for that this with you are not have has was but can from what all will your
-they one there their which when how out use does did its into just like also
-then than them some any should would could about want need make sure please
-ton tes une ceci celui celle dont où quoi cet ses nos vos ont aie soit fois
-puis après avant si ne se ce de la le un en et à du au il on je tu y a
-""".split())
+CLAUDE = (os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude"))
 
 # marques que Claude Code met à la place d'un collage ou d'une image
 MARQUES = re.compile(r"\[(?:Pasted text|Image)[^\]]*\]", re.I)
-LIENS = re.compile(r"https?://\S+|localhost\S*")
-MOTS_SHELL = {"for", "if", "while", "do", "then", "export", "set", "time", "true", "cd", "-", "nice"}
 
 LEXIQUE = {
     "politesse": r"\b(merci|stp|svp|s'il te pla[iî]t|s'il vous pla[iî]t|please|thanks|thank you)\b",
@@ -61,6 +47,45 @@ FLATTERIE = re.compile(
     r"(you'?re (absolutely |completely )?right|tu as (tout à fait |entièrement |absolument |parfaitement )?raison"
     r"|vous avez (tout à fait |entièrement |absolument )?raison|bien vu|good catch|bonne remarque)", re.I)
 EXCUSE = re.compile(r"(désolé|toutes mes excuses|my mistake|i apologize|erreur de ma part|au temps pour moi|mea culpa)", re.I)
+
+# Petites phrases qui ouvrent les réponses de Claude. Liste fermée : rien d'autre n'est relevé.
+TICS = {"Let me": r"let me\b", "Perfect": r"perfect\b", "Great": r"great\b", "Good question": r"(good|great) question",
+        "Done": r"done\b", "Now": r"now\b", "Je vérifie": r"je vérifie", "Je regarde": r"je regarde", "Je lance": r"je lance",
+        "Parfait": r"parfait\b", "Bonne question": r"bonne question", "C'est fait": r"c['’]est fait", "Trouvé": r"trouvé"}
+TICS = {k: re.compile(v, re.I) for k, v in TICS.items()}
+
+# Familles de réponses courtes. On compte la famille, jamais la phrase : stats.json ne contient
+# aucun texte tapé. Le message entier doit être une de ces phrases, à la ponctuation près.
+REPLIQUES = {
+    "feu_vert": {"oui", "go", "ok", "okay", "vas-y", "vas y", "oui go", "ok go", "go go", "go go go", "d'accord", "dac", "fais-le", "fais le",
+                 "oui vas-y", "oui fais", "oui stp", "oui merci", "allez", "let's go", "yes", "yep", "yeah", "y", "sure", "do it", "go ahead",
+                 "yes please", "yes go", "lgtm", "sounds good", "proceed", "ok parfait", "ouais", "yes do it"},
+    "relance": {"continue", "continuer", "encore", "suite", "la suite", "suivant", "et la suite", "reprends", "continue stp", "vas-y continue",
+                "ok continue", "oui continue", "go on", "keep going", "next", "again", "resume", "continue please", "carry on", "finish"},
+    "alors": {"alors", "et alors", "et donc", "alors c'est bon", "c'est bon", "c'est fini", "fini", "on a fini", "t'as fini", "tu as fini",
+              "t'en es où", "où t'en es", "tu en es où", "ça avance", "ça donne quoi", "so", "well", "done", "finished", "are you done",
+              "are we done", "status", "any update", "any news", "is it done", "how's it going", "you there", "still there"},
+    "commit": {"commit", "push", "commit push", "commit et push", "commit + push", "commit and push", "push et commit", "push it", "merge",
+               "deploy", "déploie", "déploie en prod", "deploy it", "ship it", "ship", "mets en prod", "met en prod", "pousse", "oui push",
+               "oui commit"},
+    "stop": {"non", "no", "nope", "stop", "arrête", "arrete", "wait", "attends", "annule", "cancel", "pause", "non non", "pas ça", "undo", "revert"},
+    "merci": {"merci", "thanks", "thx", "thank you", "merci beaucoup", "merci claude", "thanks claude", "ty", "super merci", "parfait merci",
+              "ok merci", "top merci", "perfect thanks"},
+    "hein": {"quoi", "hein", "what", "huh", "pardon", "comment", "pourquoi", "why"},
+}
+
+# Commandes intégrées à Claude Code : leur nom est public. Les commandes perso ne sont pas relevées.
+COMMANDES = {"/clear", "/compact", "/usage", "/login", "/logout", "/model", "/resume", "/cost", "/context", "/config", "/help", "/init", "/mcp",
+             "/memory", "/permissions", "/review", "/status", "/agents", "/plugin", "/rewind", "/export", "/fast", "/loop", "/exit", "/doctor",
+             "/ide", "/hooks", "/theme", "/vim", "/bug", "/effort", "/rename", "/tasks", "/stats", "/plan"}
+# Outils et programmes publics : tout autre nom est rangé dans « autres ».
+OUTILS = {"Bash", "Read", "Edit", "Write", "Grep", "Glob", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "TodoWrite", "ToolSearch",
+          "AskUserQuestion", "NotebookEdit", "MultiEdit", "Workflow", "Monitor", "ExitPlanMode", "EnterPlanMode", "SendMessage", "LSP",
+          "TaskCreate", "TaskUpdate", "TaskOutput", "KillShell", "BashOutput", "LS"}
+PROGRAMMES = {"git", "grep", "rg", "ls", "cat", "sed", "awk", "find", "npm", "npx", "pnpm", "yarn", "bun", "node", "python", "python3", "pip", "uv",
+              "docker", "ssh", "curl", "gh", "make", "cargo", "go", "psql", "sqlite3", "head", "tail", "echo", "sleep", "rm", "mkdir", "cp", "mv",
+              "jq", "ffmpeg", "open", "kill", "ps", "wc", "diff", "tsc", "vitest", "jest", "pytest", "eslint", "wrangler", "vercel", "supabase",
+              "kubectl", "terraform", "ruby", "php", "java", "swift", "xcodebuild", "brew", "chmod", "tar", "rsync", "scp", "touch", "sort"}
 
 
 def dire(fr, en):
@@ -90,7 +115,7 @@ CHAMPS_EN = {
     "ca_marche_pas": "it_doesnt_work", "felicitations": "praise", "urgence": "hurry",
     "reflechis": "think_hard", "pourquoi": "why", "en_fait_non": "never_mind", "mots_top": "top_words",
     "prompts_courts_les_plus_repetes": "most_repeated_short_prompts", "premier_prompt": "first_prompt",
-    "exemples": "examples", "majuscules": "all_caps", "nuit": "night",
+    "exemples": "examples", "nuit": "night",
     "couvre_du": "covers_from", "couvre_au": "covers_to", "fichiers_lus": "files_read",
     "sous_agents_lances": "subagents_launched", "reponses_de_claude": "claude_replies",
     "appels_d_outils": "tool_calls", "outils_top": "top_tools", "commandes_bash_top": "top_bash_commands",
@@ -111,37 +136,63 @@ CHAMPS_EN = {
     "modeles_au_prix_de_la_version_d_avant": "models_priced_as_previous_version",
     "jetons_sans_tarif_connu": "tokens_without_known_price", "cout_selon_claude_code_usd": "cost_per_claude_code_usd",
     "codex_sessions": "codex_sessions", "sessions_lues": "sessions_read",
+    "jetons_tous_agents": "tokens_all_agents", "autres_agents": "other_agents", "cout_par_agent_usd": "cost_by_agent_usd",
+    "mois_comptes_claude_code": "claude_code_months_counted", "mois_de_la_periode": "months_in_period",
+    "imprime": "printed", "hauteur_m": "height_m", "cases": "squares", "sur": "out_of",
+    "sessions_compressees_non_lues": "compressed_sessions_unread", "a_faire": "to_do",
+    "jetons_par_mois": "tokens_by_month", "cout_par_modele": "cost_by_model", "jour_record_jetons": "record_token_day",
+    "prix_devines": "guessed_prices", "outils_connus": "known_tools", "programmes_connus": "known_programs",
+    "tics_de_claude": "claude_opening_words", "heures_de_travail_de_claude": "hours_claude_worked",
+    "heures_de_travail_par_jour": "hours_claude_worked_per_day", "jours_couverts": "days_covered",
+    "commandes_refusees": "commands_refused", "memoires_effacees": "memory_wipes",
+    "quota_atteint_heures": "limit_hit_hours", "quota_atteint_jours": "limit_hit_days",
+    "repliques": "short_replies", "feu_vert": "green_light", "relance": "keep_going", "alors": "are_we_there_yet",
+    "stop": "stop", "merci": "thanks", "hein": "huh", "point_d_interrogation_seul": "lone_question_mark",
+    "commandes_integrees_top": "top_builtin_commands", "caracteres_tapes": "chars_typed", "romans_tapes": "novels_typed",
+    "agacement_pct_par_heure": "annoyance_pct_by_hour", "pic_d_agacement": "annoyance_peak", "moyenne_pct": "average_pct",
+    "messages_agaces": "annoyed_messages", "jurons_par_jour_semaine_lun_dim": "swearing_by_weekday_mon_sun",
+    "cle": "key", "messages_un_vendredi_13": "messages_on_friday_13", "nuits_blanches": "all_nighters",
+    "journee_la_plus_longue": "longest_day", "heures_actives_sur_24": "active_hours_out_of_24",
+    "rafale_record": "record_burst", "messages_en_10_min": "messages_in_10_min", "quand": "when",
+    "lettre": "letter", "mot": "word", "oppose": "opposite", "curseur": "slider", "mesure": "measure",
 }
 
 
 def en_anglais(x):
     if isinstance(x, dict):
         return {CHAMPS_EN.get(k, k): en_anglais(v) for k, v in x.items()}
+    if isinstance(x, list) and any(isinstance(v, dict) for v in x):
+        return [en_anglais(v) for v in x]
     return x
 
 
 # Prix publics des API, en dollars par million de jetons : (entrée, sortie, lecture du cache).
-# Même grille et même formule que cmux (AgentModelCatalog.swift du 24/06/2026,
-# apiEquivalentPricing.ts du 08/08/2026). Écriture du cache : entrée × 1,25 (5 min) ou × 2 (1 h).
-# À mettre à jour quand un prix change : https://platform.claude.com/docs/en/about-claude/pricing
+# Écriture du cache : entrée × 1,25 (5 min) ou × 2 (1 h). Relevé le 31/12/2026 sur
+# https://platform.claude.com/docs/en/about-claude/pricing
 TARIFS_CLAUDE = {
+    "fable-5-2": (8, 40, 0.2), "mythos-5-2": (8, 40, 0.2),
     "fable-5-1": (10, 50, 0.25), "mythos-5-1": (10, 50, 0.25), "fable-5": (10, 50, 1), "mythos-5": (10, 50, 1),
-    "opus-5-5": (4, 20, 0.2), "opus-5": (5, 25, 0.5), "opus-4-8": (5, 25, 0.5), "opus-4-7": (5, 25, 0.5),
+    "opus-5-6": (4, 20, 0.2), "opus-5-5": (4, 20, 0.2), "opus-5": (5, 25, 0.5), "opus-4-8": (5, 25, 0.5), "opus-4-7": (5, 25, 0.5),
     "opus-4-6": (5, 25, 0.5), "opus-4-5": (5, 25, 0.5), "opus-4-1": (15, 75, 1.5), "opus-4": (15, 75, 1.5),
-    "sonnet-5": (2, 10, 0.2), "sonnet-4-6": (3, 15, 0.3), "sonnet-4-5": (3, 15, 0.3), "sonnet-4": (3, 15, 0.3),
-    "haiku-4-5": (1, 5, 0.1),
+    "sonnet-5-6": (2, 10, 0.1), "sonnet-5-5": (2, 10, 0.1), "sonnet-5": (2, 10, 0.2),
+    "sonnet-4-6": (3, 15, 0.3), "sonnet-4-5": (3, 15, 0.3), "sonnet-4": (3, 15, 0.3),
+    "haiku-5-5": (0.1, 0.5, 0.01), "haiku-5-5-long": (0.5, 2.5, 0.05), "haiku-4-5": (1, 5, 0.1),
 }
-# OpenAI : (motif, entrée, entrée en cache, sortie)
+# Haiku 5.5 change de prix quand la demande (cache compris) dépasse 100 000 jetons.
+SEUIL_LONG = {"haiku-5-5": 100_000}
+# OpenAI : (motif, entrée, entrée en cache, sortie), contexte court. Relevé le 31/12/2026 sur
+# https://developers.openai.com/api/docs/pricing
 TARIFS_OPENAI = [
-    (r"^gpt-6(\.\d+)?-astra", 10, 1, 50), (r"^gpt-6(\.\d+)?-sol", 2, 0.2, 10), (r"^gpt-6(\.\d+)?-luna", 0.1, 0.01, 0.5),
-    (r"^gpt-5\.6-sol|^gpt-5\.6$", 5, 0.5, 30), (r"^gpt-5\.6-terra", 2.5, 0.25, 15), (r"^gpt-5\.6-luna", 1, 0.1, 6),
+    (r"^gpt-6\.3-astra", 8, 0.4, 40), (r"^gpt-6-astra", 10, 1, 50), (r"^gpt-6\.[12]-sol", 2, 0.1, 10), (r"^gpt-6-sol", 2, 0.2, 10),
+    (r"^gpt-6\.1-terra", 1, 0.05, 5), (r"^gpt-6-luna", 0.1, 0.01, 0.5),
+    (r"^gpt-5\.6-sol|^gpt-5\.6$", 5, 0.5, 30), (r"^gpt-5\.6-terra", 2, 0.2, 12), (r"^gpt-5\.6-luna", 0.2, 0.02, 1.2),
+    (r"^gpt-5\.5", 5, 0.5, 30), (r"^gpt-5\.4-mini", 0.75, 0.075, 4.5), (r"^gpt-5\.4", 2.5, 0.25, 15),
     (r"^gpt-5\.(3-codex|2(-codex)?)", 1.75, 0.175, 14), (r"^gpt-5(\.1)?-codex", 1.25, 0.125, 10),
 ]
 
-
 def tarif_claude(modele):
     """Rend (tarif, exact). Un modèle absent de la grille prend le prix de la version
-    juste avant (fable-5-2 → fable-5-1), et c'est signalé dans stats.json."""
+    juste avant (fable-5-9 → fable-5-2), et c'est signalé dans stats.json."""
     bas = modele.lower()
     if "claude-" not in bas:
         return None, False
@@ -198,11 +249,6 @@ def periode(args):
         debut = dt.datetime(annee, 1, 1)
         fin = min(dt.datetime(annee + 1, 1, 1), dt.datetime.now())
     return debut, fin
-
-
-def court(texte, n=160):
-    texte = re.sub(r"\s+", " ", texte).strip()
-    return texte if len(texte) <= n else texte[: n - 1] + "…"
 
 
 def nom_projet(chemin):
@@ -308,7 +354,47 @@ def tous_les_prompts(debut, fin):
     return lignes
 
 
-def analyser_prompts(lignes, masquer=False):
+def paques(an):
+    """Dimanche de Pâques (algorithme de Butcher)."""
+    a, b, c = an % 19, an // 100, an % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    return dt.date(an, (h + l - 7 * m + 114) // 31, (h + l - 7 * m + 114) % 31 + 1)
+
+
+def jours_speciaux(an):
+    """Les jours où l'on est censé faire autre chose : {date: (clé, heure à partir de laquelle on compte)}."""
+    j = {dt.date(an, 1, 1): ("nouvel_an", 0), dt.date(an, 2, 14): ("saint_valentin", 18), paques(an): ("paques", 0),
+         dt.date(an, 5, 1): ("premier_mai", 0), dt.date(an, 10, 31): ("halloween", 18), dt.date(an, 12, 24): ("reveillon_noel", 18),
+         dt.date(an, 12, 25): ("noel", 0), dt.date(an, 12, 31): ("reveillon_nouvel_an", 18)}
+    if LANGUE == "fr":
+        j.update({dt.date(an, 6, 21): ("fete_musique", 18), dt.date(an, 7, 14): ("quatorze_juillet", 0), dt.date(an, 8, 15): ("quinze_aout", 0)})
+    else:
+        jeudi = 1 + (3 - dt.date(an, 11, 1).weekday()) % 7 + 21  # quatrième jeudi de novembre
+        j.update({dt.date(an, 7, 4): ("quatre_juillet", 0), dt.date(an, 11, jeudi): ("thanksgiving", 0)})
+    return j
+
+
+def type_de_codeur(total, nuit, mediane, fidelite, politesse):
+    """Quatre lettres, à la façon des tests de personnalité. Mêmes seuils pour tout le monde : les codes se comparent.
+    curseur : 0 à 100, 50 au seuil."""
+    axes = []
+    for valeur, seuil, haut, bas in (
+            (100 * nuit / total, 15, dire("Nocturne", "Night"), dire("Jour", "Day")),
+            (mediane, 80, dire("Long", "Wordy"), dire("Bref", "Brief")),
+            (fidelite, 90, dire("Fidèle", "Faithful"), dire("Volage", "Cheater")),
+            (100 * politesse / total, 3, dire("Poli", "Polite"), dire("Cash", "Rough"))):
+        mot, autre = (haut, bas) if valeur >= seuil else (bas, haut)
+        if haut == dire("Fidèle", "Faithful"):  # 90 à 100 % : l'échelle est serrée du côté fidèle
+            curseur = 50 + 5 * (valeur - 90) if valeur >= 90 else valeur * 50 / 90
+        else:
+            curseur = min(96, 50 * valeur / seuil)
+        axes.append({"lettre": mot[0], "mot": mot, "oppose": autre, "curseur": round(max(4, curseur if mot == haut else 100 - curseur)), "mesure": round(valeur, 1)})
+    return {"code": "".join(a["lettre"] for a in axes), "axes": axes}
+
+
+def analyser_prompts(lignes, citations=False):
     if not lignes:
         return None, None
     par_agent = collections.Counter()
@@ -318,8 +404,6 @@ def analyser_prompts(lignes, masquer=False):
     par_jour_semaine = [0] * 7
     par_jour = collections.Counter()
     projets = collections.Counter()
-    commandes = collections.Counter()
-    mots = collections.Counter()
     repetes = collections.Counter()
     lexique = collections.Counter()
     sessions = {}
@@ -328,7 +412,15 @@ def analyser_prompts(lignes, masquer=False):
     longueurs = []
     majuscules = points_excl = collages = questions = 0
     plus_long = (0, None)
-    exemples = collections.defaultdict(list)
+    repliques = collections.Counter()
+    commandes = collections.Counter()
+    agace_heure, juron_jour = [0] * 24, [0] * 7
+    heures_du_jour = collections.defaultdict(set)
+    fetes = {}
+    for an in {l[0].year for l in lignes}:
+        fetes.update(jours_speciaux(an))
+    alibis = collections.Counter()
+    vendredi_13 = tapes = nuit_large = seul_point = 0
 
     for quand, texte, projet, session, colle, agent in lignes:
         jour = quand.date().isoformat()
@@ -338,6 +430,12 @@ def analyser_prompts(lignes, masquer=False):
         par_heure[quand.hour] += 1
         par_jour_semaine[quand.weekday()] += 1
         par_jour[jour] += 1
+        heures_du_jour[jour].add(quand.hour)
+        nuit_large += quand.hour >= 22 or quand.hour < 5
+        fete = fetes.get(quand.date())
+        if fete and quand.hour >= fete[1]:
+            alibis[(jour, fete[0])] += 1
+        vendredi_13 += quand.day == 13 and quand.weekday() == 4
         if projet:
             projets[nom_projet(projet)] += 1
         if quand.hour < 5:
@@ -352,18 +450,29 @@ def analyser_prompts(lignes, masquer=False):
         if not propre:
             continue
         if propre.startswith("/"):
-            commandes[propre.split()[0][:40]] += 1
+            mot = propre.split()[0]
+            if mot in COMMANDES:
+                commandes[mot] += 1
             continue
         longueurs.append(len(propre))
         if len(propre) > plus_long[0]:
             plus_long = (len(propre), jour)
         bas = propre.lower()
-        if len(bas) <= 40:
+        if len(propre) <= 1000:  # au-delà, c'est presque toujours un collage
+            tapes += len(propre)
+        nu = re.sub(r"[\s.!?…,;:]+$", "", bas.replace("’", "'"))
+        if not nu and "?" in bas:
+            seul_point += 1
+            repliques["hein"] += 1
+        for famille, phrases in REPLIQUES.items():
+            if nu in phrases:
+                repliques[famille] += 1
+                break
+        if citations and bas in {"oui", "non", "continue", "encore", "merci", "alors ?", "yes", "no", "again", "thanks", "go on"}:
             repetes[bas] += 1
         lettres = [c for c in propre if c.isalpha()]
-        if len(lettres) >= 8 and sum(c.isupper() for c in lettres) / len(lettres) > 0.8:
-            majuscules += 1
-            exemples["majuscules"].append(court(propre))
+        crie = len(lettres) >= 8 and sum(c.isupper() for c in lettres) / len(lettres) > 0.8
+        majuscules += crie
         if "!!" in propre:
             points_excl += 1
         if propre.endswith("?"):
@@ -373,14 +482,10 @@ def analyser_prompts(lignes, masquer=False):
         for cle, motif in LEXIQUE.items():
             if motif.search(tape):
                 lexique[cle] += 1
-                if cle in ("gros_mots", "ca_marche_pas", "en_fait_non", "urgence") and len(propre) < 400:
-                    exemples[cle].append(court(propre))
-        if len(propre) < 2000:
-            for m in MOTS.findall(LIENS.sub(" ", bas)):
-                if m not in VIDES:
-                    mots[m] += 1
-        if quand.hour < 5 and len(propre) < 300:
-            exemples["nuit"].append("%s — %s" % (quand.strftime("%d/%m %Hh%M"), court(propre, 120)))
+        juron = LEXIQUE["gros_mots"].search(tape)
+        juron_jour[quand.weekday()] += bool(juron)
+        if juron or crie or "!!" in propre or LEXIQUE["ca_marche_pas"].search(tape):
+            agace_heure[quand.hour] += 1
 
     jours = sorted(par_jour)
     dates = [dt.date.fromisoformat(j) for j in jours]
@@ -405,16 +510,23 @@ def analyser_prompts(lignes, masquer=False):
     total = len(lignes)
     we = par_jour_semaine[5] + par_jour_semaine[6]
 
-    # --masquer-projets : les noms deviennent « Projet 1 », « Projet 2 »… dans l'ordre du classement
-    if masquer:
-        faux = {nom: dire("Projet %d", "Project %d") % (i + 1) for i, (nom, _) in enumerate(projets.most_common())}
-        projets = collections.Counter({faux[k]: v for k, v in projets.items()})
-        if marathon:
-            marathon[3] = faux.get(marathon[3], marathon[3])
+    # Agacement : part des messages de l'heure qui jurent, crient ou disent « toujours pas ».
+    # Une heure presque vide ne veut rien dire : elle prend la moyenne de l'année.
+    moyen = 100 * sum(agace_heure) / total
+    agacement = [round(100 * a / n, 2) if n >= max(20, total * 0.004) else round(moyen, 2) for a, n in zip(agace_heure, par_heure)]
+    pic = agacement.index(max(agacement))
+    longue = max(heures_du_jour.items(), key=lambda kv: (len(kv[1]), kv[0]))
+    rafale, k = (0, None), 0
+    for i, l in enumerate(lignes):
+        while (l[0] - lignes[k][0]).total_seconds() > 600:
+            k += 1
+        if i - k + 1 > rafale[0]:
+            rafale = (i - k + 1, l[0].isoformat(timespec="minutes"))
 
-    def echantillon(liste, n=12):
-        pas = max(1, len(liste) // n)
-        return liste[::pas][:n]
+    faux = {nom: dire("Projet %d", "Project %d") % (i + 1) for i, (nom, _) in enumerate(projets.most_common())}
+    projets = collections.Counter({faux[k]: v for k, v in projets.items()})
+    if marathon:
+        marathon[3] = faux.get(marathon[3], "—")
 
     stats = {
         "total": total,
@@ -423,7 +535,7 @@ def analyser_prompts(lignes, masquer=False):
         "part_de_claude_pct": round(100 * par_agent.get("claude_code", 0) / total, 1),
         "messages_hors_claude": total - par_agent.get("claude_code", 0),
         "par_agent_par_mois": {a: dict(sorted(m.items())) for a, m in par_agent_mois.items()},
-        "projets_masques": bool(masquer),
+        "projets_masques": True,
         "premier": lignes[0][0].isoformat(timespec="minutes"),
         "dernier": lignes[-1][0].isoformat(timespec="minutes"),
         "jours_actifs": len(jours),
@@ -445,7 +557,6 @@ def analyser_prompts(lignes, masquer=False):
         "sessions_en_meme_temps_record": {"heure": paralleles[0], "sessions": len(paralleles[1])} if paralleles else None,
         "projets_distincts": len(projets),
         "projets_top": projets.most_common(15),
-        "commandes_slash_top": commandes.most_common(15),
         "longueur_mediane_caracteres": longueurs[len(longueurs) // 2] if longueurs else 0,
         "longueur_moyenne_caracteres": round(sum(longueurs) / len(longueurs)) if longueurs else 0,
         "prompts_de_moins_de_15_caracteres_pct": round(100 * sum(1 for x in longueurs if x < 15) / max(1, len(longueurs)), 1),
@@ -455,40 +566,57 @@ def analyser_prompts(lignes, masquer=False):
         "avec_double_point_exclamation": points_excl,
         "questions": questions,
         "lexique": dict(lexique),
-        "mots_top": mots.most_common(60),
+        "repliques": dict(repliques.most_common()),
+        "point_d_interrogation_seul": seul_point,
+        "commandes_integrees_top": commandes.most_common(8),
+        "caracteres_tapes": tapes,
+        "romans_tapes": round(tapes / 500000, 1),
+        "agacement_pct_par_heure": agacement,
+        "pic_d_agacement": {"heure": pic, "pct": agacement[pic], "moyenne_pct": round(moyen, 2), "messages_agaces": sum(agace_heure)},
+        "jurons_par_jour_semaine_lun_dim": juron_jour,
+        "alibis": [{"cle": c, "date": j, "messages": n} for (j, c), n in sorted(alibis.items())],
+        "messages_un_vendredi_13": vendredi_13,
+        "nuits_blanches": sum(1 for h in heures_du_jour.values() if h >= {0, 1, 2, 3, 4, 5}),
+        "journee_la_plus_longue": {"date": longue[0], "heures_actives_sur_24": len(longue[1])},
+        "rafale_record": {"messages_en_10_min": rafale[0], "quand": rafale[1]},
+        "type": type_de_codeur(total, nuit_large, longueurs[len(longueurs) // 2] if longueurs else 0,
+                               100 * par_agent.most_common(1)[0][1] / total, lexique["politesse"]),
     }
-    prive = {
-        "attention": dire("Textes tapés par la personne. À lire pour trouver les blagues, "
-                          "à ne citer dans le bilan qu'avec son accord (voir SKILL.md).",
-                          "Text typed by the person. Read it to find the jokes; quote it in "
-                          "the recap only as SKILL.md allows."),
-        "prompts_courts_les_plus_repetes": repetes.most_common(40),
-        "premier_prompt": court(lignes[0][1], 200),
-        "exemples": {k: echantillon(v) for k, v in exemples.items()},
-    }
-    return stats, prive
+    return stats, repetes.most_common(12) if citations else None
 
 
 # ------------------------------------------------------------ transcripts
 
-def analyser_fichier(arg):
+SORTES = ("entree", "cache5m", "cache1h", "cache_lu", "sortie")
+LIMITE = re.compile(r"(hit|reached) your .{0,24}limit|limit reached", re.I)
+HEURE = re.compile(rb'"timestamp":"([^"]+)"')
+
+
+def lire_transcript(arg):
     """Lit un transcript de session. Ne décode que les lignes utiles : le reste
-    (résultats d'outils, copies des requêtes) pèse des dizaines de Go."""
+    (résultats d'outils, copies des requêtes) pèse des dizaines de Go.
+
+    Rend les réponses par identifiant : une session reprise ou dérivée recopie les réponses
+    d'avant dans un nouveau fichier, et seul l'identifiant permet de ne les compter qu'une fois."""
     chemin, debut_iso, fin_iso = arg
-    r = {"outils": collections.Counter(), "modeles": collections.Counter(),
-         "bash": collections.Counter(), "fichiers": collections.Counter(),
-         "jetons": collections.Counter(), "interruptions": 0,
-         "flatteries": 0, "excuses": 0, "commits": 0, "cout": 0.0,
-         "lignes_plus": 0, "lignes_moins": 0, "reflexion_ms": 0,
-         "tmin": None, "tmax": None, "reponses": 0, "jours": collections.Counter()}
-    usages = {}
+    r = {"messages": {}, "interruptions": set(), "refus": set(), "compactions": set(), "tours": set(), "limites": set(),
+         "cout": 0.0, "lignes_plus": 0, "lignes_moins": 0}
     cout = None
     try:
         f = open(chemin, "rb")
     except OSError:
         return r
+
+    def moment(ligne):
+        """L'horodatage de la ligne, « ? » s'il manque, None s'il est hors période."""
+        m = HEURE.search(ligne)
+        if not m:
+            return "?%s:%d" % (chemin, f.tell() if f.seekable() else id(ligne))
+        ts = m.group(1).decode()
+        return ts if debut_iso <= ts[:19] < fin_iso else None
+
     with f:
-        for ligne in f:
+        for ligne in iter(f.readline, b""):
             if ligne.startswith(b'{"parentUuid"'):
                 if b'"type":"assistant"' in ligne:
                     try:
@@ -500,15 +628,15 @@ def analyser_fichier(arg):
                     ts = d.get("timestamp") or ""
                     if not (debut_iso <= ts[:19] < fin_iso):
                         continue
-                    r["jours"][ts[:10]] += 1
-                    if r["tmin"] is None or ts < r["tmin"]:
-                        r["tmin"] = ts
-                    if r["tmax"] is None or ts > r["tmax"]:
-                        r["tmax"] = ts
                     m = d.get("message") or {}
-                    r["reflexion_ms"] += d.get("thinkingDurationMs") or 0
-                    if m.get("id"):
-                        usages[m["id"]] = (m.get("model") or "?", m.get("usage") or {})
+                    if d.get("isApiErrorMessage"):
+                        if LIMITE.search(json.dumps(m.get("content"))):
+                            r["limites"].add(ts[:13])
+                        continue
+                    # modèle, date, usage, outils, programmes, commits, flatteries, excuses, tics, réflexion
+                    x = r["messages"].setdefault(m.get("id") or d.get("uuid") or ts, [None, ts, {}, [], [], 0, 0, 0, [], 0])
+                    x[0], x[2] = m.get("model") or "?", m.get("usage") or {}
+                    x[9] += d.get("thinkingDurationMs") or 0
                     for bloc in m.get("content") or []:
                         if not isinstance(bloc, dict):
                             continue
@@ -516,47 +644,111 @@ def analyser_fichier(arg):
                             nom = bloc.get("name") or "?"
                             if nom.startswith("mcp__"):
                                 nom = "MCP " + nom.split("__")[1]
-                            r["outils"][nom] += 1
-                            entree = bloc.get("input") or {}
+                            x[3].append(nom)
                             if nom == "Bash":
-                                cmd = (entree.get("command") or "").strip()
-                                if re.search(r"\bgit commit\b", cmd):
-                                    r["commits"] += 1
+                                cmd = ((bloc.get("input") or {}).get("command") or "").strip()
+                                x[5] += bool(re.search(r"\bgit commit\b", cmd))
                                 mot = re.match(r"(?:cd [^&;]+(?:&&|;)\s*)?(?:\w+=\S*\s+)*(?:sudo\s+)?([\w./-]+)(=?)", cmd)
-                                if mot and not mot.group(2) and mot.group(1) not in MOTS_SHELL:
-                                    r["bash"][os.path.basename(mot.group(1))[:20]] += 1
-                            elif nom in ("Edit", "Write"):
-                                p = entree.get("file_path")
-                                if p:
-                                    r["fichiers"][os.path.basename(p)] += 1
+                                if mot and not mot.group(2) and os.path.basename(mot.group(1)) in PROGRAMMES:
+                                    x[4].append(os.path.basename(mot.group(1)))
                         elif bloc.get("type") == "text":
-                            t = bloc.get("text") or ""
-                            if FLATTERIE.search(t[:400]):
-                                r["flatteries"] += 1
-                            if EXCUSE.search(t[:400]):
-                                r["excuses"] += 1
+                            t = (bloc.get("text") or "")[:400]
+                            x[6] += bool(FLATTERIE.search(t))
+                            x[7] += bool(EXCUSE.search(t))
+                            x[8] += [k for k, motif in TICS.items() if motif.match(t)]
                 elif b"[Request interrupted by user" in ligne and len(ligne) < 6000:
-                    r["interruptions"] += 1
+                    r["interruptions"].add(moment(ligne))
+                elif b"doesn't want to proceed with this tool use" in ligne and len(ligne) < 6000:
+                    r["refus"].add(moment(ligne))
+                elif b'"subtype":"compact_boundary"' in ligne:
+                    r["compactions"].add(moment(ligne))
+                elif b'"subtype":"turn_duration"' in ligne:
+                    ms = re.search(rb'"durationMs":(\d+)', ligne)
+                    if ms and moment(ligne):
+                        r["tours"].add((moment(ligne), int(ms.group(1))))
             elif ligne.startswith(b'{"type":"cost-state"'):
                 try:
                     cout = json.loads(ligne)
                 except ValueError:
                     pass
-    for modele, u in usages.values():
-        r["reponses"] += 1
-        r["modeles"][modele] += 1
-        ecrit = u.get("cache_creation_input_tokens") or 0
-        une_heure = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
-        for sorte, n in (("entree", u.get("input_tokens") or 0), ("cache1h", min(une_heure, ecrit)),
-                         ("cache5m", max(0, ecrit - une_heure)), ("cache_lu", u.get("cache_read_input_tokens") or 0),
-                         ("sortie", u.get("output_tokens") or 0)):
-            if n:
-                r["jetons"][(modele, sorte)] += n
-    if cout and r["reponses"]:
+    for cle in ("interruptions", "refus", "compactions"):
+        r[cle].discard(None)
+    if cout and r["messages"]:
         r["cout"] = cout.get("totalCostUSD") or 0
         r["lignes_plus"] = cout.get("totalLinesAdded") or 0
         r["lignes_moins"] = cout.get("totalLinesRemoved") or 0
     return r
+
+
+def additionner(messages):
+    """Les totaux d'une suite de réponses, telles que lire_transcript les rend."""
+    r = {"outils": collections.Counter(), "bash": collections.Counter(), "modeles": collections.Counter(), "tics": collections.Counter(),
+         "jetons": collections.Counter(), "par_heure_utc": collections.Counter(), "reponses_par_jour": collections.Counter(),
+         "reponses": 0, "commits": 0, "flatteries": 0, "excuses": 0, "reflexion_ms": 0}
+    for modele, ts, u, outils, programmes, commits, flatteries, excuses, tics, reflexion in messages:
+        r["reponses"] += 1
+        r["modeles"][modele] += 1
+        r["reponses_par_jour"][ts[:10]] += 1
+        r["outils"].update(outils)
+        r["bash"].update(programmes)
+        r["tics"].update(tics)
+        r["commits"] += commits
+        r["flatteries"] += flatteries
+        r["excuses"] += excuses
+        r["reflexion_ms"] += reflexion
+        entree, lu, ecrit = u.get("input_tokens") or 0, u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
+        une_heure = min((u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0, ecrit)
+        for famille, seuil in SEUIL_LONG.items():
+            if famille in modele and entree + lu + ecrit > seuil:
+                modele = "claude-%s-long" % famille
+        for sorte, n in zip(SORTES, (entree, ecrit - une_heure, une_heure, lu, u.get("output_tokens") or 0)):
+            if n:
+                r["jetons"][(modele, sorte)] += n
+                r["par_heure_utc"][ts[:13]] += n
+    return r
+
+
+def analyser_fichier(arg):
+    """Un transcript seul, totaux compris."""
+    r = lire_transcript(arg)
+    r.update(additionner(r["messages"].values()))
+    r["interruptions"] = len(r["interruptions"])
+    return r
+
+
+def nom_modele(modele):
+    """« claude-opus-5-5-20260101 » → « Opus 5.5 ». None pour un nom qui n'est pas un modèle public."""
+    m = re.search(r"claude-(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)", modele.lower())
+    if m:
+        return "%s %s%s" % (m.group(1).capitalize(), m.group(2), "." + m.group(3) if m.group(3) else "")
+    m = re.match(r"(gpt-\d(?:\.\d+)?)(?:-(codex|astra|sol|terra|luna|mini))?$|(gemini-\d(?:\.\d+)?-(?:pro|flash|flash-lite))", modele.lower())
+    if not m:
+        return None
+    if m.group(3):
+        return m.group(3).replace("-", " ").title()
+    return m.group(1).upper() + (" " + m.group(2).capitalize() if m.group(2) else "")
+
+
+def par_modele(detail):
+    """[(modèle, dollars, jetons)] → [["Opus 5.5", dollars, jetons]], noms publics seulement, le reste dans « autres »."""
+    dollars, nombres = collections.Counter(), collections.Counter()
+    for modele, usd, n in detail:
+        nom = nom_modele(modele) or dire("autres", "others")
+        dollars[nom] += usd
+        nombres[nom] += n
+    return [[k, round(v), nombres[k]] for k, v in dollars.most_common(6)]
+
+
+def publics(compteur, permis, n=12):
+    """Ne garde que les noms publics ; les serveurs MCP deviennent « MCP », le reste « autres »."""
+    r = collections.Counter()
+    for nom, v in compteur.items():
+        r[nom if nom in permis else "MCP" if nom.startswith("MCP ") else dire("autres", "others")] += v
+    return r.most_common(n)
+
+
+def en_local(heure_utc, decal):
+    return dt.datetime.fromisoformat(heure_utc + ":00:00") + decal
 
 
 def analyser_transcripts(debut, fin):
@@ -573,143 +765,294 @@ def analyser_transcripts(debut, fin):
                 continue
             if st.st_mtime < debut.timestamp():
                 continue
-            fichiers.append(p)
+            fichiers.append((st.st_size, p))
             octets += st.st_size
             if "subagents" in p:
                 sous_agents += 1
     if not fichiers:
         return None
     # les heures des transcripts sont en UTC
-    decal = dt.datetime.now() - dt.datetime.utcnow()
+    decal = dt.timedelta(seconds=round((dt.datetime.now() - dt.datetime.utcnow()).total_seconds()))
     d_iso = (debut - decal).isoformat(timespec="seconds")
     f_iso = (fin - decal).isoformat(timespec="seconds")
-    total = None
-    fait = 0
     sys.stderr.write(dire("Lecture de %d transcripts (%.1f Go)…\n", "Reading %d transcripts (%.1f GB)…\n") % (len(fichiers), octets / 1e9))
+    fichiers.sort(reverse=True)  # les gros d'abord : aucun cœur n'attend le dernier fichier
+    vus, ensembles = {}, {k: set() for k in ("interruptions", "refus", "compactions", "tours", "limites")}
+    sommes = collections.Counter()
     with Pool(max(1, (os.cpu_count() or 4) - 1)) as pool:
-        for r in pool.imap_unordered(analyser_fichier, [(p, d_iso, f_iso) for p in fichiers], chunksize=16):
-            fait += 1
-            if fait % 1000 == 0:
-                sys.stderr.write("  %d / %d\n" % (fait, len(fichiers)))
-            if total is None:
-                total = r
-                continue
-            for k, v in r.items():
-                if isinstance(v, collections.Counter):
-                    total[k].update(v)
-                elif k == "tmin":
-                    total[k] = min(x for x in (total[k], v) if x) if (total[k] or v) else None
-                elif k == "tmax":
-                    total[k] = max(x for x in (total[k], v) if x) if (total[k] or v) else None
-                else:
-                    total[k] += v
+        for r in pool.imap_unordered(lire_transcript, [(p, d_iso, f_iso) for _, p in fichiers], chunksize=4):
+            for cle, x in r["messages"].items():
+                vus.setdefault(cle, x)
+            for k, e in ensembles.items():
+                e |= r[k]
+            for k in ("cout", "lignes_plus", "lignes_moins"):
+                sommes[k] += r[k]
+    if not vus:
+        return None
+    total = additionner(vus.values())
     sortes = collections.Counter()
     for (_, sorte), n in total["jetons"].items():
         sortes[sorte] += n
-    total["sortie"], total["cache_lu"] = sortes["sortie"], sortes["cache_lu"]
     # Début réel de la période : quelques vieux transcripts isolés (moins de 0,05 % des réponses) ne
     # comptent pas, sinon le bilan annonce « depuis juin » pour des données qui démarrent en octobre.
-    jours, vus = total.pop("jours"), 0
+    jours, cumul, du = total["reponses_par_jour"], 0, min(total["reponses_par_jour"])
     for jour in sorted(jours):
-        if vus + jours[jour] > sum(jours.values()) * 0.0005:
-            total["tmin"] = jour
+        if cumul + jours[jour] > total["reponses"] * 0.0005:
+            du = jour
             break
-        vus += jours[jour]
+        cumul += jours[jour]
+    au = max(jours)
+    duree = (dt.date.fromisoformat(au) - dt.date.fromisoformat(du)).days + 1
+    par_mois, par_jour = collections.Counter(), collections.Counter()
+    for h, n in total["par_heure_utc"].items():
+        jour = en_local(h, decal).date().isoformat()
+        par_mois[jour[:7]] += n
+        par_jour[jour] += n
+    record = par_jour.most_common(1)[0] if par_jour else (None, 0)
+    travail = sum(ms for _, ms in ensembles["tours"]) / 3.6e6
     usd, sans_tarif, voisins, detail = cout_claude(total["jetons"])
     return {
         "note": dire("Compté dans les transcripts encore sur le disque : de %s à %s. "
                      "Si cette période est plus courte que l'année, le dire dans le bilan.",
                      "Counted from the transcripts still on disk: %s to %s. "
-                     "If that is shorter than the year, say so in the recap.")
-                % ((total["tmin"] or "?")[:10], (total["tmax"] or "?")[:10]),
-        "couvre_du": (total["tmin"] or "")[:10],
-        "couvre_au": (total["tmax"] or "")[:10],
+                     "If that is shorter than the year, say so in the recap.") % (du, au),
+        "couvre_du": du,
+        "couvre_au": au,
         "fichiers_lus": len(fichiers),
         "sous_agents_lances": sous_agents,
         "reponses_de_claude": total["reponses"],
         "appels_d_outils": sum(total["outils"].values()),
-        "outils_top": total["outils"].most_common(20),
-        "commandes_bash_top": total["bash"].most_common(20),
-        "fichiers_les_plus_modifies": total["fichiers"].most_common(15),
-        "modeles": total["modeles"].most_common(10),
+        "outils_connus": publics(total["outils"], OUTILS),
+        "programmes_connus": total["bash"].most_common(10),
+        "tics_de_claude": total["tics"].most_common(),
         "jetons": {"total": sum(sortes.values()), "entree": sortes["entree"],
                    "ecriture_du_cache": sortes["cache5m"] + sortes["cache1h"],
                    "lecture_du_cache": sortes["cache_lu"], "sortie": sortes["sortie"]},
+        "jetons_par_mois": dict(sorted(par_mois.items())),
+        "jour_record_jetons": {"date": record[0], "jetons": record[1]},
         "cout_au_tarif_api_usd": round(usd),
         "cout_note": dire("Ce que ces jetons auraient coûté facturés à l'API, au prix public. Ce n'est pas ce que la personne a payé.",
                           "What these tokens would have cost billed through the API at list price. Not what the person paid."),
-        "cout_par_modele_usd": [[m, c] for m, c, _ in detail[:8]],
-        "modeles_au_prix_de_la_version_d_avant": voisins,
+        "cout_par_modele": par_modele(detail),
+        "prix_devines": bool(voisins),
         "jetons_sans_tarif_connu": sans_tarif,
-        "jetons_ecrits_par_claude": total["sortie"],
-        "equivalent_romans_ecrits": round(total["sortie"] * 0.75 / 90000, 1),
+        "jetons_ecrits_par_claude": sortes["sortie"],
+        "equivalent_romans_ecrits": round(sortes["sortie"] * 0.75 / 90000, 1),
         "heures_de_reflexion": round(total["reflexion_ms"] / 3.6e6, 1),
+        "heures_de_travail_de_claude": round(travail),
+        "heures_de_travail_par_jour": round(travail / duree, 1),
+        "jours_couverts": duree,
         "git_commits": total["commits"],
-        "lignes_ajoutees": total["lignes_plus"],
-        "lignes_supprimees": total["lignes_moins"],
-        "cout_selon_claude_code_usd": round(total["cout"]),
-        "interruptions_par_la_personne": total["interruptions"],
+        "lignes_ajoutees": sommes["lignes_plus"],
+        "lignes_supprimees": sommes["lignes_moins"],
+        "cout_selon_claude_code_usd": round(sommes["cout"]),
+        "interruptions_par_la_personne": len(ensembles["interruptions"]),
+        "commandes_refusees": len(ensembles["refus"]),
         "fois_ou_claude_a_donne_raison": total["flatteries"],
         "fois_ou_claude_s_est_excuse": total["excuses"],
+        "memoires_effacees": len(ensembles["compactions"]),
+        "quota_atteint_heures": len(ensembles["limites"]),
+        "quota_atteint_jours": len({h[:10] for h in ensembles["limites"]}),
     }
 
 
 # ---------------------------------------------------------- autres agents
 
-def lire_codex(debut, fin):
-    """Sessions Codex encore sur le disque : jetons par modèle et coût au tarif de l'API."""
-    racine = os.path.join(HOME, ".codex", "sessions")
-    if not os.path.isdir(racine):
-        return None
-    modeles, fichiers, usd, sans_tarif = collections.Counter(), 0, 0.0, 0
-    jetons = collections.Counter()
-    for dossier, _, noms in os.walk(racine):
-        for n in noms:
-            if not n.endswith(".jsonl"):
-                continue
-            p = os.path.join(dossier, n)
+def ouvre_zst():
+    """Codex compresse ses vieilles sessions en .jsonl.zst. Rend la façon de les lire sur cette machine, ou None."""
+    try:
+        from compression import zstd  # Python 3.14 et plus
+        return "python"
+    except ImportError:
+        pass
+    try:
+        import zstandard  # noqa: F401
+        return "zstandard"
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        return "zstd"
+    if shutil.which("node"):
+        essai = subprocess.run(["node", "-e", "process.exit(require('zlib').zstdDecompressSync ? 0 : 1)"], capture_output=True)
+        if essai.returncode == 0:
+            return "node"
+    return None
+
+
+def contenu(chemin, moyen):
+    if not chemin.endswith(".zst"):
+        with open(chemin, "rb") as f:
+            return f.read()
+    if moyen == "python":
+        from compression import zstd
+        with zstd.open(chemin, "rb") as f:
+            return f.read()
+    if moyen == "zstandard":
+        import zstandard
+        with open(chemin, "rb") as f:
+            return zstandard.ZstdDecompressor().stream_reader(f).read()
+    if moyen == "zstd":
+        return subprocess.run(["zstd", "-dcq", chemin], capture_output=True).stdout
+    return subprocess.run(["node", "-e", "const z=require('zlib'),f=require('fs');f.writeSync(1,z.zstdDecompressSync(f.readFileSync(process.argv[1])))", chemin],
+                          capture_output=True).stdout
+
+
+def lire_session_codex(arg):
+    """Une session Codex : la liste de ses appels (heure UTC, modèle, entrée, cache, sortie).
+
+    Le compteur total d'une session reprise ou dérivée part de celui de sa mère : le lire à la fin
+    compterait la mère deux fois. On additionne donc les appels un à un."""
+    chemin, moyen, debut_iso, fin_iso = arg
+    appels, modele, avant = [], "?", None
+    try:
+        brut = contenu(chemin, moyen)
+    except (OSError, ValueError, EOFError):
+        return appels
+    for ligne in brut.split(b"\n"):
+        if b'"token_count"' in ligne and len(ligne) < 20000:
             try:
-                if os.stat(p).st_mtime < debut.timestamp():
+                d = json.loads(ligne)
+                info = (d.get("payload") or {}).get("info") or {}
+                total, u = info["total_token_usage"]["total_tokens"], info["last_token_usage"]
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            ts = d.get("timestamp") or ""
+            if total == avant or not debut_iso <= ts[:19] < fin_iso:  # même total : la ligne est répétée
+                continue
+            avant = total
+            entree = u.get("input_tokens") or 0
+            appels.append((ts[:13], modele, entree, min(u.get("cached_input_tokens") or 0, entree), u.get("output_tokens") or 0))
+        elif b'"turn_context"' in ligne[:200]:
+            try:
+                modele = (json.loads(ligne).get("payload") or {}).get("model") or modele
+            except ValueError:
+                pass
+    return appels
+
+
+def cout_openai(modele, entree, cache, sortie):
+    for motif, p_entree, p_cache, p_sortie in TARIFS_OPENAI:
+        if re.match(motif, modele.lower()):
+            return ((entree - cache) * p_entree + cache * p_cache + sortie * p_sortie) / 1e6
+    return None
+
+
+def lire_codex(debut, fin):
+    """Sessions Codex sur le disque, compressées ou non : jetons par mois, par modèle, et coût au tarif de l'API."""
+    base = (os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"))
+    fichiers = []
+    for racine in ("sessions", "archived_sessions"):
+        for dossier, _, noms in os.walk(os.path.join(base, racine)):
+            for n in noms:
+                p = os.path.join(dossier, n)
+                try:
+                    if n.endswith((".jsonl", ".jsonl.zst")) and os.stat(p).st_mtime >= debut.timestamp():
+                        fichiers.append((os.stat(p).st_size, p))
+                except OSError:
                     continue
-                f = open(p, "rb")
-            except OSError:
-                continue
-            modele, dernier = None, None
-            with f:
-                for ligne in f:
-                    if b'"token_count"' in ligne and len(ligne) < 20000:
-                        try:
-                            dernier = (json.loads(ligne).get("payload") or {}).get("info", {}).get("total_token_usage") or dernier
-                        except (ValueError, AttributeError):
-                            pass
-                    elif modele is None and b'"turn_context"' in ligne[:200]:
-                        try:
-                            modele = (json.loads(ligne).get("payload") or {}).get("model")
-                        except ValueError:
-                            pass
-            if not dernier:
-                continue
-            fichiers += 1
-            modele = modele or "?"
-            modeles[modele] += 1
-            entree, cache, sortie = dernier.get("input_tokens") or 0, dernier.get("cached_input_tokens") or 0, dernier.get("output_tokens") or 0
-            cache = min(cache, entree)
-            jetons["entree"] += entree - cache
-            jetons["lecture_du_cache"] += cache
-            jetons["sortie"] += sortie
-            for motif, p_entree, p_cache, p_sortie in TARIFS_OPENAI:
-                if re.match(motif, modele.lower()):
-                    usd += ((entree - cache) * p_entree + cache * p_cache + sortie * p_sortie) / 1e6
-                    break
-            else:
-                sans_tarif += entree + sortie
     if not fichiers:
         return None
-    return {"note": dire("Sessions Codex encore sur le disque seulement. Les messages tapés dans Codex sont dans prompts.par_agent.",
-                         "Only the Codex sessions still on disk. Messages typed into Codex are in prompts.by_agent."),
-            "sessions_lues": fichiers, "modeles": modeles.most_common(6),
-            "jetons": dict(jetons, total=sum(jetons.values())),
+    moyen = ouvre_zst() if any(p.endswith(".zst") for _, p in fichiers) else None
+    lisibles = sorted((x for x in fichiers if moyen or not x[1].endswith(".zst")), reverse=True)
+    decal = dt.timedelta(seconds=round((dt.datetime.now() - dt.datetime.utcnow()).total_seconds()))
+    bornes = [(b - decal).isoformat(timespec="seconds") for b in (debut, fin)]
+    sys.stderr.write(dire("Lecture de %d sessions Codex…\n", "Reading %d Codex sessions…\n") % len(lisibles))
+    vus, sessions = set(), 0
+    jetons, mois = collections.Counter(), collections.Counter()
+    dollars, nombres = collections.Counter(), collections.Counter()
+    usd, sans_tarif = 0.0, 0
+    with Pool(max(1, (os.cpu_count() or 4) - 1)) as pool:
+        for appels in pool.imap_unordered(lire_session_codex, [(p, moyen, *bornes) for _, p in lisibles], chunksize=4):
+            sessions += bool(appels)
+            for heure, modele, entree, cache, sortie in appels:
+                # une session dérivée peut recopier les appels de sa mère : deux gros appels identiques au jeton près n'en font qu'un
+                empreinte = (entree, cache, sortie)
+                if entree > 5000:
+                    if empreinte in vus:
+                        continue
+                    vus.add(empreinte)
+                jetons["entree"] += entree - cache
+                jetons["lecture_du_cache"] += cache
+                jetons["sortie"] += sortie
+                mois[en_local(heure, decal).strftime("%Y-%m")] += entree + sortie
+                prix = cout_openai(modele, entree, cache, sortie)
+                if prix is None:
+                    sans_tarif += entree + sortie
+                else:
+                    usd += prix
+                nom = nom_modele(modele) or dire("autres", "others")
+                dollars[nom] += prix or 0
+                nombres[nom] += entree + sortie
+    non_lues = len(fichiers) - len(lisibles)
+    return {"note": dire("Jetons des sessions Codex sur le disque. Les messages tapés dans Codex sont dans prompts.par_agent.",
+                         "Tokens of the Codex sessions on disk. Messages typed into Codex are in prompts.by_agent."),
+            "sessions_lues": sessions, "sessions_compressees_non_lues": non_lues,
+            "a_faire": dire("%d sessions Codex sont compressées et n'ont pas pu être lues : installer zstd (brew install zstd, apt install zstd) puis relancer.",
+                            "%d Codex sessions are compressed and could not be read: install zstd (brew install zstd, apt install zstd), then run again.") % non_lues if non_lues else None,
+            "jetons": dict(jetons, total=sum(jetons.values())), "jetons_par_mois": dict(sorted(mois.items())),
+            "cout_par_modele": [[k, round(v), nombres[k]] for k, v in dollars.most_common(6)],
             "cout_au_tarif_api_usd": round(usd, 2), "jetons_sans_tarif_connu": sans_tarif}
+
+
+def lire_gemini(debut, fin):
+    """Gemini CLI : ~/.gemini/tmp/<projet>/chats/session-*.json, jetons notés réponse par réponse."""
+    jetons, mois, vus = collections.Counter(), collections.Counter(), set()
+    racine = os.path.join(HOME, ".gemini", "tmp")
+    for dossier, _, noms in os.walk(racine):
+        if os.path.basename(dossier) != "chats":
+            continue
+        for n in noms:
+            try:
+                texte = open(os.path.join(dossier, n), encoding="utf-8", errors="replace").read()
+                messages = [json.loads(l) for l in texte.splitlines() if l.strip()] if n.endswith(".jsonl") else json.loads(texte).get("messages") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            for m in messages:
+                try:
+                    u = m.get("tokens") or {}
+                    quand = dt.datetime.fromisoformat(m["timestamp"].replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if not u or not debut <= quand < fin or m.get("id") in vus:
+                    continue
+                vus.add(m.get("id"))
+                entree, cache = u.get("input") or 0, u.get("cached") or 0
+                sortie = (u.get("output") or 0) + (u.get("thoughts") or 0)
+                jetons.update({"entree": max(0, entree - cache), "lecture_du_cache": cache, "sortie": sortie})
+                mois[quand.strftime("%Y-%m")] += max(entree, cache) + sortie
+    total = sum(jetons.values())
+    return {"jetons": dict(jetons, total=total), "jetons_par_mois": dict(sorted(mois.items())), "cout_au_tarif_api_usd": 0, "jetons_sans_tarif_connu": total} if total else None
+
+
+def lire_opencode(debut, fin):
+    """OpenCode note lui-même les jetons et le coût de chaque réponse."""
+    import sqlite3
+    chemin = os.path.join(HOME, ".local", "share", "opencode", "opencode.db")
+    if not os.path.exists(chemin):
+        return None
+    try:
+        base = sqlite3.connect("file:%s?mode=ro" % chemin, uri=True)
+        rangs = base.execute("select time_created, data from message where json_extract(data, '$.role') = 'assistant'").fetchall()
+        base.close()
+    except sqlite3.Error:
+        return None
+    jetons, mois, usd = collections.Counter(), collections.Counter(), 0.0
+    for ts, brut in rangs:
+        try:
+            d = json.loads(brut)
+            quand, u = dt.datetime.fromtimestamp(ts / 1000), d.get("tokens") or {}
+        except (ValueError, TypeError, OSError):
+            continue
+        if not debut <= quand < fin:
+            continue
+        c = u.get("cache") or {}
+        part = {"entree": u.get("input") or 0, "ecriture_du_cache": c.get("write") or 0, "lecture_du_cache": c.get("read") or 0,
+                "sortie": (u.get("output") or 0) + (u.get("reasoning") or 0)}
+        jetons.update(part)
+        mois[quand.strftime("%Y-%m")] += sum(part.values())
+        usd += d.get("cost") or 0
+    total = sum(jetons.values())
+    return {"jetons": dict(jetons, total=total), "jetons_par_mois": dict(sorted(mois.items())), "cout_au_tarif_api_usd": round(usd, 2), "jetons_sans_tarif_connu": 0} if total else None
 
 
 def lire_cache_stats(debut, transcripts):
@@ -763,6 +1106,64 @@ def lire_cache_stats(debut, transcripts):
     return r
 
 
+def mois_de(du, au):
+    if not du or not au:
+        return set()
+    a, m = int(du[:4]), int(du[5:7])
+    r = set()
+    while "%d-%02d" % (a, m) <= au[:7]:
+        r.add("%d-%02d" % (a, m))
+        a, m = a + m // 12, m % 12 + 1
+    return r
+
+
+def tous_agents(transcripts, cache, autres, debut, fin):
+    """Les jetons de tous les agents réunis : le chiffre à mettre en avant."""
+    t, connue, avant = transcripts or {}, (cache or {}).get("annee_connue"), (cache or {}).get("avant_les_transcripts")
+    par_agent = {}
+    if connue:
+        par_agent["claude_code"] = [connue["jetons_total"], connue["cout_au_tarif_api_usd"]]
+    elif t.get("jetons", {}).get("total"):
+        par_agent["claude_code"] = [t["jetons"]["total"], t["cout_au_tarif_api_usd"]]
+    elif avant:
+        par_agent["claude_code"] = [avant["jetons"]["total"], avant["cout_au_tarif_api_usd"]]
+    periodes = (connue or {}).get("periodes") or [[(t or avant or {}).get("couvre_du"), (t or avant or {}).get("couvre_au")]]
+    for nom, a in autres.items():
+        if a:
+            par_agent[nom] = [a["jetons"]["total"], round(a["cout_au_tarif_api_usd"])]
+    total = sum(n for n, _ in par_agent.values())
+    if not total:
+        return None
+    mois = set().union(*(mois_de(a, b) for a, b in periodes))
+    # 0,75 mot par jeton, 500 mots par page, recto verso, une feuille = 0,1 mm
+    pages = total * 0.75 / 500
+    return {
+        "total": total, "cout_au_tarif_api_usd": sum(c for _, c in par_agent.values()),
+        "par_agent": {k: v[0] for k, v in sorted(par_agent.items(), key=lambda kv: -kv[1][0])},
+        "cout_par_agent_usd": {k: v[1] for k, v in par_agent.items()},
+        "mois_comptes_claude_code": len(mois), "mois_de_la_periode": len(mois_de(debut.date().isoformat(), (fin - dt.timedelta(seconds=1)).date().isoformat())),
+        "imprime": {"pages": round(pages), "hauteur_m": round(pages / 2 * 0.0001, 2),
+                    "note": dire("Une feuille recto verso, 500 mots par page, 0,1 mm d'épaisseur.", "Printed on both sides, 500 words a page, 0.1 mm a sheet.")},
+    }
+
+
+def bingo(p, t, jetons):
+    """Les 16 cases, dans l'ordre de la grille. Mêmes règles pour tout le monde : les scores se comparent."""
+    t, lex = t or {}, p["lexique"]
+    alibis = {a["cle"]: a["messages"] for a in p["alibis"]}
+    regles = [
+        ("noel", alibis.get("noel", 0) > 0), ("nuit_blanche", p["nuits_blanches"] > 0),
+        ("majuscules", p["en_majuscules"] > 0), ("milliard", ((jetons or {}).get("total") or 0) >= 1e9),
+        ("toujours_pas", lex.get("ca_marche_pas", 0) >= 50), ("dix_claude", p["sessions_en_meme_temps_record"] and p["sessions_en_meme_temps_record"]["sessions"] >= 10),
+        ("vacances", p["plus_longue_pause_jours"]["jours"] >= 7), ("merci", lex.get("politesse", 0) >= 100),
+        ("quota", t.get("quota_atteint_heures", 0) > 0), ("infidele", sum(1 for n in p["par_agent"].values() if n >= 10) > 1),
+        ("juron", lex.get("gros_mots", 0) > 0), ("amnesie", t.get("memoires_effacees", 0) >= 10),
+        ("hein", p["point_d_interrogation_seul"] > 0), ("serie_30", p["plus_longue_serie_jours"]["jours"] >= 30),
+        ("commits", t.get("git_commits", 0) >= 1000), ("dimanche", p["par_jour_semaine_lun_dim"][6] <= 0.03 * p["total"]),
+    ]
+    return {"cases": [[cle, bool(ok)] for cle, ok in regles], "score": sum(1 for _, ok in regles if ok), "sur": len(regles)}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--annee", "--year", type=int, help=dire("année civile (défaut : l'année en cours)", "calendar year (default: this year)"))
@@ -770,22 +1171,38 @@ def main():
     ap.add_argument("--rapide", "--fast", action="store_true", help=dire("ne lit pas les transcripts", "skip the transcripts"))
     ap.add_argument("--masquer-projets", "--hide-projects", action="store_true", dest="masquer",
                     help=dire("remplace les noms de projets par Projet 1, Projet 2…", "replace project names with Project 1, Project 2…"))
+    ap.add_argument("--citations", "--quotes", metavar="FILE",
+                    help=dire("phrases génériques filtrées dans un fichier privé neuf", "filtered generic phrases in a new private file"))
     ap.add_argument("--sortie", "--out", default="stats.json")
     args = ap.parse_args()
     debut, fin = periode(args)
 
-    prompts, prive = analyser_prompts(tous_les_prompts(debut, fin), args.masquer)
+    prompts, prive = analyser_prompts(tous_les_prompts(debut, fin), bool(args.citations))
     if not prompts:
         sys.exit(dire("Aucun prompt trouvé dans %s entre %s et %s.", "No prompt found in %s between %s and %s.") % (CLAUDE, debut.date(), fin.date()))
     transcripts = None if args.rapide else analyser_transcripts(debut, fin)
+    cache = lire_cache_stats(debut, transcripts)
+    codex = lire_codex(debut, fin)
+    autres = {"codex": codex, "gemini_cli": lire_gemini(debut, fin), "opencode": lire_opencode(debut, fin)}
+    jetons = tous_agents(transcripts, cache, autres, debut, fin)
     resultat = {
         "periode": {"du": debut.date().isoformat(), "au": fin.date().isoformat()},
         "prompts": prompts,
+        "jetons_tous_agents": jetons,
+        "bingo": bingo(prompts, transcripts, jetons),
         "transcripts": transcripts,
-        "codex_sessions": lire_codex(debut, fin),
-        "totaux_claude_code": lire_cache_stats(debut, transcripts),
-        "matiere_privee": prive,
+        "codex_sessions": codex,
+        "autres_agents": {k: v for k, v in autres.items() if v and k != "codex"},
+        "totaux_claude_code": cache,
     }
+    if codex and codex["a_faire"]:
+        print(codex["a_faire"])
+    if args.citations:
+        if os.path.realpath(args.citations) == os.path.realpath(args.sortie):
+            ap.error("Choose two different files")
+        fd = os.open(args.citations, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(prive, f, ensure_ascii=False)
     with open(args.sortie, "w", encoding="utf-8") as f:
         json.dump(en_anglais(resultat) if LANGUE == "en" else resultat, f, ensure_ascii=False, indent=1)
     print(dire("Écrit : %s (%d prompts, %d jours actifs)", "Wrote: %s (%d prompts, %d active days)") % (os.path.abspath(args.sortie), prompts["total"], prompts["jours_actifs"]))

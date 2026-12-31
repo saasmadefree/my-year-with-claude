@@ -1,6 +1,6 @@
 ---
 name: my-year-with-claude
-description: "Builds an animated year-in-review of how someone uses Claude Code and their other command-line agents (Codex, Gemini CLI, OpenCode): full-screen cards that play like stories, with their real numbers (messages, hours, projects, catchphrases, swearing, tools, commits, tokens, cost at API rates), a punchline on every card, Pixl the robot roasting them, a final nickname and a shareable image. Use it whenever the person asks for their recap, wrapped, year in review or retrospective with Claude or their coding agents, their usage stats for the year, 'how many prompts did I send', 'what would this have cost on the API', 'roast my Claude usage', or wants an end-of-year animation about how they use Claude, even if they don't name the skill. Not for an ongoing dashboard or this month's quotas."
+description: "Builds an animated year-in-review of how someone uses Claude Code and their other command-line agents (Codex, Gemini CLI, OpenCode): full-screen cards that play like stories, with their real numbers (messages, hours, projects, catchphrases, swearing, tools, commits, tokens, cost at API rates), a quiz, a race between agents, a bingo, a four-letter type, a punchline on every card, Pixl the robot roasting them, a final nickname and a shareable image. Use it whenever the person asks for their recap, wrapped, year in review or retrospective with Claude or their coding agents, their usage stats for the year, 'how many prompts did I send', 'what would this have cost on the API', 'roast my Claude usage', or wants an end-of-year animation about how they use Claude, even if they don't name the skill. Not for an ongoing dashboard or this month's quotas."
 ---
 
 # My year with Claude
@@ -10,26 +10,24 @@ cards, like the ones music apps send in December. It works when the person recog
 themselves and laughs: "that is exactly me". A script counts the numbers, so they are exact.
 Your job is to find what is funny in them and write it.
 
-Everything happens on the machine. The script reads `~/.claude`, `~/.codex`, `~/.gemini` and the OpenCode database
-and sends nothing anywhere: tell the person so in one line at the start, it is the first
-thing they wonder.
+The script counts locally across Claude Code, Codex, Gemini CLI and OpenCode histories.
+Explain that a remote agent can send the statistics it reads to its provider. Project names are always hidden.
 
 ## The steps
 
-1. **Ask one thing** before counting: show their project names, or hide them? Hidden, they
-   become "Project 1", "Project 2" across the recap (`--hide-projects`). If they plan to
-   post the recap or film it, recommend hiding: a project name is often a client's name. If
-   they already said what they want, don't ask again.
+1. Ask for permission to count and use the aggregates with the configured model.
 2. **Count.** `python3 scripts/collect.py --year <year> --out <work folder>/stats.json`
    (ten seconds to a minute). Without `--year` it takes the current year; `--since YYYY-MM-DD`
    for another period; `--fast` skips the transcripts.
 3. **Read all of `stats.json`**, except `prompts.by_day` (one line per day).
-4. **Look for angles** (below), then pick 14 to 18 cards.
-5. **Write `recap.json`** with a short Python script that loads `stats.json`: arrays and
-   numbers are copied from the file, never retyped. Card types, their fields and Pixl's poses
+4. **Look for angles** (below), then pick 12 to 14 cards. 15 at most: the script rejects more.
+5. **Write `recap.json`**: the card types, the titles and the jokes. The computed cards
+   (calendar, clock, alibis, seismograph, words, race, tower, bill, arcade, bingo, profile,
+   share) fill themselves from `stats.json`. Types, fields, a template to copy and Pixl's poses
    are in `references/cards.md`.
-6. **Build**: `python3 scripts/build.py recap.json my-year-with-claude-<year>.html`. The
-   script rejects a malformed file and says what to fix.
+6. **Build**: `python3 scripts/build.py recap.json stats.json my-year-with-claude-<year>.html`.
+   The script rejects a malformed file and says what to fix. "Nothing in stats.json"
+   means this person has no such data: drop the card.
 7. **Open** the file (`open …` on a Mac) and give its path. Look at two or three cards
    yourself if you have a browser: a title that is too long overflows, and it shows at once.
 8. **Offer the leaderboard**, in one sentence, after giving the file: "Want to see where you
@@ -44,25 +42,32 @@ thing they wonder.
 - `prompts` gathers the messages typed into every agent found, across the whole year.
   `by_agent` gives the count for each (Claude Code, Codex, Gemini CLI, OpenCode) and
   `by_agent_by_month` shows the back-and-forth: a month spent with another agent is a card
-  waiting to be written. Projects and `/` commands come from Claude Code only.
-- `transcripts` comes from the Claude Code sessions still on disk (tools, commits, tokens,
-  cost, interruptions). Claude Code deletes old ones: check `covers_from`. If it does not
-  reach back to January 1, every card drawn from it says so in its top line ("Since June
-  22"). A five-month number presented as the year's is wrong.
-  If `claude_code_totals.known_year` exists, Claude Code had kept its own totals from before
-  the transcripts: for tokens and cost, use the `known_year` figures (both periods added up)
-  and write the months counted in the top line ("6 months counted out of 11"). Tools, commits
-  and interruptions stay the transcripts' own, with their own date.
-- `transcripts.tokens` counts everything that went through the model: input, cache write,
-  cache read, output. `cost_at_api_rates_usd` is what those tokens would have cost billed
-  through the API at list price, model by model. It is not what the person paid: write "at
-  API rates". If `models_priced_as_previous_version` is not empty, a recent model was priced
-  as its predecessor: write "about".
-- `codex_sessions` holds tokens and cost for the Codex sessions still on disk. Often only a
-  handful remain: quote it only when the number means something.
+  waiting to be written. Projects are numbered.
+- `tokens_all_agents` is **the** token total: Claude Code, Codex, Gemini CLI and OpenCode
+  together, with the cost and the height of the pile if you printed it all.
+  `claude_code_months_counted` says how many months Claude Code kept on disk; if some are
+  missing, the real total is higher.
+- `transcripts` comes from the Claude Code sessions still on disk (tools, commits, hours
+  worked, interruptions). Claude Code deletes old ones: check `covers_from`. If it does not
+  reach back to January 1, every card drawn from it says so in its top line ("Since June 22").
+  That is the case of the `arcade` card.
+- Costs are what those tokens would have cost billed through the API at list price. The person
+  paid for their plan, not that: write "at API prices". If `guessed_prices` is true, one model has
+  no known price yet: write "about".
+- `codex_sessions.to_do`, when filled, says that compressed sessions could not be read, and how
+  to fix it. Offer the fix before going on: the gap can be huge.
+- `prompts.short_replies` counts families of very short messages, not sentences: `green_light`
+  (yes, ok, go), `keep_going` (continue), `are_we_there_yet` (done?, so?), `commit`, `stop`, `huh`
+  (what?), `thanks` (thanks, and nothing else).
+- `prompts.alibis` gives the messages sent on Christmas, Easter, Valentine's night…
+  `annoyance_pct_by_hour` is the share of angry messages (swearing, all caps, "still broken",
+  "!!") hour by hour. `all_nighters`, `record_burst`, `longest_day` and `top_builtin_commands`
+  are good places to look for jokes.
+- `prompts.type` (four letters: Night or Day, Brief or Wordy, Faithful or Cheater, Polite or
+  Rough) and `bingo` follow the same rules for everyone, so people can compare. Leave them as is.
 
 Every number on screen comes from `stats.json` or from a calculation on it (a percentage, a
-division by the number of days). Do those in the script, not in your head. A number made up
+division by the number of days). Do those with Python, not in your head. A number made up
 for the joke ruins the rest: people know their own life and spot it at once. Same for a
 punchline: "he apologized 34 times, you never did" needs that zero to have been counted.
 
@@ -72,16 +77,19 @@ The laugh comes from the true detail. "You use Claude a lot" makes nobody laugh;
 *are we done?* 87 times" does, because it is precise and it is them. So look, in this order:
 
 - **Extremes.** The record day, the record night, the longest streak, the most sessions open
-  in one hour, the command typed 600 times.
+  in one hour, the number of very short messages.
 - **Contradictions.** Polite 3,899 times, swearing 271. 86 projects opened, two that eat
   everything. 1.2 million lines added, 50,000 removed.
-- **Catchphrases.** `private_material.most_repeated_short_prompts` is the best mine: "yes",
-  "continue", "and now?". Stacked up, they draw a character.
 - **Gaps and affairs.** The days with nothing, the month spent with another agent.
 - **The relationship.** The times they cut Claude off, the times Claude told them they were
   right or apologized, the all-caps messages.
-- **Absurd conversions.** Tokens into novels, messages into "one every 8 minutes, nights
-  included", an API bill next to the price of the plan.
+- **Absurd conversions.** Tokens into a pile of paper, messages into "one every 8 minutes,
+  nights included", 31 hours of work a day for Claude.
+- **The zeros and the ones.** "Thanks" on its own, once in a year: often the funniest of all.
+
+Pick **one detail and make it a running gag**: a habit ("done yet?", Christmas, 4 a.m.) planted
+early, called back in the middle, and back again in the nickname or in Pixl's last line. That is
+what makes it a show instead of a list of numbers.
 
 Then write each card in two beats: the number stated flat, and a short punchline that turns
 it over. The punchline teases like a friend who knows them well: you mock their habits (the
@@ -98,10 +106,10 @@ them yourself. But Pixl is on Claude's side and does not hide it: anyone who spe
 elsewhere gets teased. Look at `prompts.claude_share_pct`, `main_agent` and
 `messages_outside_claude`.
 
-- **Almost all Claude (90% and up).** One card on the gap, as a `versus`: "3,309 messages to
-  Codex. I'm not jealous. I just counted."
-- **Split.** The `versus` card becomes a highlight, with the month of the biggest affair
-  (`by_agent_by_month`). Pixl sulks a little, then forgives.
+- **Several agents.** The `race` card runs them month by month. If another one passes Claude, it
+  stops and stamps "Cheating detected" by itself. Aim the punchline at that month: "In September,
+  Codex took the lead. We don't ask questions."
+- **One agent only.** No `race` card: one line about their loyalty elsewhere is enough.
 - **Claude in the minority, or absent.** The opening title and the `share` card title name
   the main agent ("Your year with Codex"), and Pixl opens by taking it badly: "Zero messages
   for Claude. I'll do your recap anyway. I'm a professional." He comes back to it two or three
@@ -120,17 +128,18 @@ agents ("five days without us"), calls the person what they like to be called, a
 notch harder than the text. One sentence, two at most, 110 characters.
 
 - Put him on 5 to 7 cards, not all of them: if he talks everywhere, nobody listens. The good
-  spots are the opening, the hours, the cost, the projects and the nickname.
+  spots are the opening, the quiz, the hours, the bill and the nickname.
 - Pick the pose that fits the line (table in `references/cards.md`).
 - His line does not repeat the card's `text`: one states the fact, the other turns it over.
-  On a card that is already full (ranking, calendar, words, clock, profile) he replaces the
-  `text`.
+  On a card that is already full (ranking, calendar, words, clock, seismograph, bill, profile) he
+  replaces the `text`. On `alibis`, `race`, `tower`, `arcade` and `bingo` there is no room for
+  him: the punchline goes in `text`.
 - He roasts habits, fondly. "When exactly do you sleep?" yes. Nothing about looks, money
   made or lost, or clients.
 
-On the last card Pixl shows up on his own with the Five Minute AI address, and the site name
-stays small at the bottom of every card. That is the skill's signature: don't remove it,
-don't make it bigger, don't add another call to action.
+The page places the Five Minute AI address itself: tiny on the bingo and the nickname (the two
+cards people screenshot), in plain sight on the last card and on the image. Don't add it anywhere
+else, don't remove it.
 
 **The final nickname** (`profile` card) sums it all up in one concrete image drawn from their
 own numbers: "The 5 a.m. Foreman" for someone who runs 43 sessions at night saying "yes". Not
@@ -139,27 +148,22 @@ no one.
 
 ## Card order
 
-Opening (with Pixl) → the grand total → presence (calendar) → Claude and the other agents,
-if any → the hours → the catchphrases → politeness and swearing → a quote → the projects →
-a record → what Claude did (tools, tokens, cost, commits) → the relationship → one or two
-absurd awards → the nickname → the share card. Drop an `award` or a `quote` every three or
-four number cards to break the rhythm.
+`title` (Pixl searches the disk) → `quiz` → `calendar` → `alibis` → `clock` → `seismograph` →
+`words` → `race` → `tower` → `bill` → `arcade` → `bingo` → `profile` → `share`.
+
+This order works, but it is not an obligation: drop a card whose numbers say nothing, and swap in
+a `versus`, an `award` or a `ranking` of the projects when the angle is better. The quiz number
+must not show up anywhere before the quiz, least of all in the opening log. For the quiz, take the
+number they underestimate most, with two believable wrong answers.
 
 ## What is private
 
-`private_material` holds messages exactly as the person typed them, sometimes with client
-names, addresses, keys pasted by mistake.
-
-- The recap is first made for them: their short catchphrases and one all-caps message belong
-  in it, they are the funniest part. Leave out anything with a person's name, an email
-  address, a key or an amount tied to a client.
-- `--hide-projects` only touches the rankings. If projects are hidden, reread your texts and
-  quotes: no project name should slip back in through another door.
-- The `share` card carries only numbers and the nickname.
+Use only the aggregates from this run. Never read histories directly or reuse an old stats file. Do not invent quotes.
+If the person requests quotes, get explicit consent before adding `--quotes quotes.json` in a private directory. Only allowlisted generic phrases are saved. Have them review it themselves and paste only approved phrases into the chat. Never read this file or embed it in the HTML. Publishing and leaderboard submission require separate consent.
 
 ## Going further, if they ask
 
 - **Video**: open the file with `?film` at the end of the address (no hint, no button) and
-  record the screen; cards advance on their own every 8 seconds.
+  record the screen; cards advance on their own.
 - **Online page**: the file is self-contained and can be published as is. Reread "What is
   private" first, and rebuild with `--hide-projects` if needed.
