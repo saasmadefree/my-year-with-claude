@@ -552,7 +552,7 @@
     if (typeof cible !== 'number' || calme) { noeud.textContent = affiche(cible); return; }
     const debut = performance.now();
     (function pas(t) {
-      const k = Math.min(1, (t - debut) / duree), v = cible * (1 - Math.pow(1 - k, 4));
+      const k = Math.max(0, Math.min(1, (t - debut) / duree)), v = cible * (1 - Math.pow(1 - k, 4));
       noeud.textContent = nf.format(Number.isInteger(cible) ? Math.round(v) : Math.round(v * 10) / 10);
       if (k < 1 && noeud.isConnected) requestAnimationFrame(pas);
     })(debut);
@@ -593,7 +593,7 @@
     if (calme) { noeud.textContent = texte; if (fin) fin(); return; }
     const t0 = performance.now();
     (function pas(t) {
-      const k = Math.min(1, (t - t0) / ms);
+      const k = Math.max(0, Math.min(1, (t - t0) / ms));
       noeud.textContent = lettres.slice(0, Math.round(k * lettres.length)).join('');
       if (!noeud.isConnected) return;
       if (k < 1) requestAnimationFrame(pas); else if (fin) fin();
@@ -1012,7 +1012,7 @@
           const bas = k === lignes.length - 1 ? -h : Math.max(0, h - (x.offsetTop + x.offsetHeight + 6)), etape = (y, o) => ({ clipPath: `inset(0 0 ${bas}px 0)`, transform: `translateY(${y}cqw)`, offset: Math.min(1, (k + o) / lignes.length) });
           return [etape(0, .5), etape(k % 2 || k === lignes.length - 1 ? 0 : -.5, 1)];
         })], { duration: D, delay: 350, fill: 'both' });
-        plusTard(() => { const d0 = performance.now(); (function pas(x) { const k = Math.min(1, (x - d0) / 1300); tv.textContent = usd(Math.round(s.total * (1 - Math.pow(1 - k, 4)))); if (k < 1 && tv.isConnected) requestAnimationFrame(pas); })(d0); }, D - 200);
+        plusTard(() => { const d0 = performance.now(); (function pas(x) { const k = Math.max(0, Math.min(1, (x - d0) / 1300)); tv.textContent = usd(Math.round(s.total * (1 - Math.pow(1 - k, 4)))); if (k < 1 && tv.isConnected) requestAnimationFrame(pas); })(d0); }, D - 200);
         plusTard(() => { tampon.classList.add('pose'); secoue(boite); }, D + 1250);
       });
     },
@@ -1275,7 +1275,7 @@
 
   function tic(t) {
     if (n >= 0 && !pause && !enCours) {
-      const k = Math.min(1, (ecoule + t - debut) / duree());
+      const k = Math.max(0, Math.min(1, (ecoule + t - debut) / duree()));
       fil.children[n].firstChild.style.transform = `scaleX(${k})`;
       if (k >= 1 && n < S.length - 1) va(n + 1);
     }
