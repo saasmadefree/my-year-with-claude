@@ -122,6 +122,19 @@ def milliers(n):
     return "{:,}".format(n).replace(",", dire("\u202f", ","))
 
 
+def lien_classement(s):
+    """Le lien vers les classements, calculé par le script voisin (classement.py, leaderboard.py en anglais)."""
+    ici = os.path.dirname(os.path.abspath(__file__))
+    for nom in ("classement.py", "leaderboard.py"):
+        chemin = os.path.join(ici, nom)
+        if os.path.exists(chemin):
+            spec = importlib.util.spec_from_file_location("voisin_classement", chemin)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            sc = m.score(s)
+            return m.lien(sc, "recap") if sc["tokens"] else None
+
+
 def remplir(slides, s):
     """Pose les chiffres de stats.json dans les cartes calculées. Un champ déjà écrit à la main est gardé."""
     p, t, j = s["prompts"], s.get("transcripts") or {}, s.get("jetons_tous_agents") or {}
@@ -169,7 +182,7 @@ def remplir(slides, s):
                 chiffres.append([abrege(j["total"]), dire("jetons", "tokens")])
             chiffres += [["%d/%d" % (p["jours_actifs"], jours_de(s["periode"])), dire("jours avec mes agents", "days with my agents")]]
             chiffres += [[heure(p["par_heure"].index(max(p["par_heure"]))), dire("mon heure de pointe", "my rush hour")]]
-            pose(chiffres=chiffres, code=p["type"]["code"], cases=s["bingo"]["cases"])
+            pose(chiffres=chiffres, code=p["type"]["code"], cases=s["bingo"]["cases"], classement=lien_classement(s))
             morceaux = [dire("%s messages", "%s messages") % milliers(p["total"])] + ([dire("%s de jetons", "%s tokens") % abrege(j["total"])] if j else [])
             pose(tweet=dire("Mon année avec mes agents de code : %s.\nBingo : %d/16. Mon type : %s.\n\nEt toi ?",
                             "My year with my coding agents: %s.\nBingo: %d/16. My type: %s.\n\nWhat's yours?")

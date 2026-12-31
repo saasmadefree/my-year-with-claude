@@ -30,12 +30,13 @@ Explain that a remote agent can send the statistics it reads to its provider. Pr
    means this person has no such data: drop the card.
 7. **Open** the file (`open …` on a Mac) and give its path. Look at two or three cards
    yourself if you have a browser: a title that is too long overflows, and it shows at once.
-8. **Offer the leaderboard**, in one sentence, after giving the file: "Want to see where you
-   rank among the people who burn the most tokens? saasmadefree.com/en/tokens/". Show what
-   would be sent first: `python3 scripts/leaderboard.py stats.json` (total tokens, cost at API
-   prices, months counted, main agent; nothing else). Only on their yes:
-   `python3 scripts/leaderboard.py stats.json --send`, then give them the link it prints. They
-   open it, sign in with X, and their line appears. Without a yes, nothing is sent.
+8. **Offer the leaderboards**, in one sentence, after giving the file: "Want to see your rank? The
+   "My rank" button on the last card opens seven boards: tokens, messages, days in a row,
+   all-nighters, "still broken", bingo and GitHub." The page shows their numbers and publishes
+   nothing before they click and sign in with X. If they would rather see what the link holds
+   first: `python3 scripts/leaderboard.py stats.json`. Do not open it for them. For GitHub, they
+   type their username on the page after signing in: their GitHub profile has to show their X
+   account (Settings → Public profile → Social accounts).
 
 ## What the numbers mean
 

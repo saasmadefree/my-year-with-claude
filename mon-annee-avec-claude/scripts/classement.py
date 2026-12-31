@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Envoie le total de jetons au classement de saasmadefree.com/fr/tokens/.
+"""Prépare le lien vers les classements de saasmadefree.com/fr/tokens/.
 
-Lit stats.json (écrit par collecter.py), montre ce qui partirait, et n'envoie rien sans
---envoyer. Partent seulement : le total de jetons, le coût au tarif de l'API, le nombre de
-mois comptés et l'agent principal. Ni message, ni projet, ni nom de fichier.
+Lit stats.json (écrit par collecter.py), montre les chiffres et affiche un lien. Le script
+n'envoie rien : les chiffres sont dans la fin du lien, après le #, que le navigateur garde
+pour lui. La page les affiche, et ne publie qu'après un clic et une connexion avec X.
 
-Après l'envoi, le script affiche un lien : la personne l'ouvre, se connecte avec X, et sa
-ligne apparaît. Sans connexion dans les 30 minutes, rien n'est publié.
+Dans le lien : total de jetons, coût au tarif de l'API, mois comptés, agent principal,
+messages, jours d'affilée, nuits blanches, « ça marche pas » et cases du bingo. Ni message,
+ni projet, ni nom de fichier.
 
-  python3 classement.py stats.json            # montre ce qui partirait
-  python3 classement.py stats.json --envoyer  # envoie, puis affiche le lien de connexion X
+  python3 classement.py stats.json
 """
 import glob
 import importlib.util
 import json
 import os
 import sys
-import urllib.request
+import urllib.parse
 
 LANGUE = "fr"
-ADRESSE = "https://votes.saasmadefree.com/api/v1/tokens/claim"
+ADRESSE = "https://saasmadefree.com/fr/tokens/"
 
 
 def dire(fr, en):
@@ -58,7 +58,7 @@ def mois_entre(du, au):
 
 
 def score(stats):
-    """Rend {tokens, costUsd, months, agent} : les mêmes totaux que le bilan met en avant."""
+    """Les mêmes totaux que le bilan met en avant, un par classement. Un chiffre inconnu est absent."""
     s = stats if "periode" in stats else en_francais(stats)
     t = s.get("transcripts") or {}
     cache = s.get("totaux_claude_code") or {}
@@ -90,31 +90,33 @@ def score(stats):
         agent = "codex"
     elif total and (jetons_codex + jetons_autres) / total >= 0.1:
         agent = "mixed"
-    return {"tokens": int(total), "costUsd": int(round(cout + sum(a.get("cout_au_tarif_api_usd") or 0 for a in [codex] + autres))),
-            "months": max(1, min(12, len(mois))), "agent": agent, "lang": LANGUE}
+    sc = {"tokens": int(total), "costUsd": int(round(cout + sum(a.get("cout_au_tarif_api_usd") or 0 for a in [codex] + autres))),
+          "months": max(1, min(12, len(mois))), "agent": agent, "lang": LANGUE}
+    p = s.get("prompts") or {}
+    for cle, valeur in (("messages", p.get("total")), ("streak", (p.get("plus_longue_serie_jours") or {}).get("jours")),
+                        ("nights", p.get("nuits_blanches")), ("broken", (p.get("lexique") or {}).get("ca_marche_pas")),
+                        ("bingo", (s.get("bingo") or {}).get("score"))):
+        if valeur is not None:
+            sc[cle] = int(valeur)
+    return sc
+
+
+def lien(sc, origine="skill"):
+    """L'adresse du classement, avec les chiffres après le # (le navigateur ne les envoie pas)."""
+    suivi = {"utm_source": origine, "utm_medium": "referral", "utm_campaign": "my-year-with-claude", "utm_content": "leaderboard"}
+    chiffres = {k: v for k, v in sc.items() if k != "lang"}
+    return "%s?%s#join=1&%s" % (ADRESSE, urllib.parse.urlencode(suivi), urllib.parse.urlencode(chiffres))
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    envoyer = "--envoyer" in sys.argv or "--send" in sys.argv
-    chemin = args[0] if args else "stats.json"
+    chemin = next((a for a in sys.argv[1:] if not a.startswith("--")), "stats.json")
     with open(chemin, encoding="utf-8") as f:
         sc = score(json.load(f))
     if not sc["tokens"]:
-        sys.exit(dire("Aucun jeton compté dans %s : rien à envoyer.", "No tokens counted in %s: nothing to send.") % chemin)
+        sys.exit(dire("Aucun jeton compté dans %s : pas de classement.", "No tokens counted in %s: no leaderboard.") % chemin)
     print(json.dumps(sc, indent=1))
-    if not envoyer:
-        print(dire("Rien n'est parti. Ajoute --envoyer pour l'envoyer.", "Nothing was sent. Add --send to send it."))
-        return
-    req = urllib.request.Request(ADRESSE, data=json.dumps(sc).encode(), method="POST",
-                                 headers={"content-type": "application/json", "user-agent": "my-year-with-claude"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            rep = json.load(r)
-    except Exception as e:  # réseau coupé, 4xx, 5xx : on le dit, sans trace Python
-        sys.exit(dire("Envoi impossible : %s", "Could not send: %s") % e)
-    print(dire("Ouvre ce lien et connecte-toi avec X dans les %d minutes :\n%s",
-               "Open this link and sign in with X within %d minutes:\n%s") % (rep["expiresInMinutes"], rep["loginUrl"]))
+    print(dire("Rien n'est parti. Ouvre ce lien : la page montre ces chiffres, et ne les publie qu'après ta connexion avec X.\n%s",
+               "Nothing was sent. Open this link: the page shows these numbers, and publishes them only after you sign in with X.\n%s") % lien(sc))
 
 
 if __name__ == "__main__":

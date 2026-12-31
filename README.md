@@ -30,13 +30,16 @@ cp -R my-year-with-claude/my-year-with-claude ~/.claude/skills/
 Then ask Claude Code: *"make my year with Claude"*. In French: copy `mon-annee-avec-claude`
 instead, and ask *« fais mon année avec Claude »*.
 
-## The leaderboard
+## The leaderboards
 
-At the end of the recap, Claude offers to send your total to
-[saasmadefree.com/en/tokens](https://saasmadefree.com/en/tokens/?utm_source=github&utm_medium=readme&utm_campaign=my-year-with-claude&utm_content=leaderboard),
-the board of people who burn the most tokens. It shows you first what would leave your
-machine: total tokens, cost at API prices, months counted, main agent. Nothing else. Say yes,
-open the link it prints, sign in with X, and your line appears. Say no, and nothing is sent.
+The "My rank" button on the last card opens
+[saasmadefree.com/en/tokens](https://saasmadefree.com/en/tokens/?utm_source=github&utm_medium=readme&utm_campaign=my-year-with-claude&utm_content=leaderboard):
+seven boards, for tokens, messages, days in a row, all-nighters, "still broken", bingo and GitHub
+contributions. The scripts send nothing. Your numbers sit after the `#` of the link, the part your
+browser keeps to itself. The page shows them, and publishes them only if you click and sign in with X.
+
+GitHub needs no authorization: you type your username, and the page reads the contribution count on
+your public profile. The profile has to show your X account, so nobody can borrow yours.
 
 ## How the numbers are counted
 

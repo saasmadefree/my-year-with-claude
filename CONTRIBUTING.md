@@ -35,9 +35,10 @@ are fine.
 
 `collecter.py` reads private messages. Any change must keep these two rules:
 
-- No network call in the collector. The only one in the repository is `classement.py`
-  (`leaderboard.py`), and it runs only with `--envoyer` / `--send`, after the person said yes.
-- `classement.py` sends four numbers and the language, nothing more. A change that adds a
-  field to what it sends needs a very good reason in the PR.
+- No network call, in any script. `classement.py` (`leaderboard.py`) only prints a link. The numbers
+  are after the `#`, and the page publishes them after a click and an X sign-in.
+  `tests/test_lien.py` checks both.
+- That link holds counts and the main agent, nothing else. A change that adds a field needs a very
+  good reason in the PR.
 - Only counts go into `stats.json`: no typed text, no project name, no command argument. Short replies
   are counted by family ("green light", "keep going"). `tests/test_confidentialite.py` checks it.

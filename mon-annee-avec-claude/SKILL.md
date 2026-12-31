@@ -31,12 +31,13 @@ Explique avant de commencer que les statistiques lues par un agent distant peuve
    veut dire que cette personne n'a pas ces données : retire la carte.
 7. **Ouvrir** le fichier (`open …` sur Mac) et donner son chemin. Regarde toi-même deux ou
    trois cartes si tu as un navigateur : un titre trop long déborde, ça se voit tout de suite.
-8. **Proposer le classement**, en une phrase, après avoir donné le fichier : « Tu veux voir où
-   tu te places parmi ceux qui brûlent le plus de jetons ? saasmadefree.com/fr/tokens/ ».
-   Montre d'abord ce qui partirait : `python3 scripts/classement.py stats.json` (total de
-   jetons, coût au tarif de l'API, mois comptés, agent principal ; rien d'autre). Sur son oui
-   seulement : `python3 scripts/classement.py stats.json --envoyer`, puis donne-lui le lien
-   affiché. Elle l'ouvre, se connecte avec X, et sa ligne apparaît. Sans oui, rien ne part.
+8. **Proposer les classements**, en une phrase, après avoir donné le fichier : « Tu veux voir ta
+   place ? Le bouton « Ma place » de la dernière carte ouvre sept classements : jetons, messages,
+   jours d'affilée, nuits blanches, « ça marche pas », bingo et GitHub. » La page montre ses
+   chiffres et ne publie rien avant son clic et sa connexion avec X. Si elle préfère voir d'abord
+   ce que contient le lien : `python3 scripts/classement.py stats.json`. Ne l'ouvre pas à sa place.
+   Pour GitHub, elle tape son pseudo sur la page après la connexion : son profil GitHub doit
+   afficher son compte X (Settings → Public profile → Social accounts).
 
 ## Ce que disent les chiffres
 

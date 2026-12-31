@@ -44,7 +44,7 @@ With `build.py recap.json stats.json output.html`, the fields marked "auto" come
 | `arcade` | `kicker` with the date the transcripts start | rows | an arcade screen, each score shoots an invader |
 | `bingo` | | squares, score | sixteen squares, the same for everyone |
 | `profile` | `title` (the nickname) | the type | the four letters and the nickname |
-| `share` | `title`, `profile` (the nickname) | `numbers`, type, bingo, `tweet` | the poster, the "Post on X" button and the image to keep |
+| `share` | `title`, `profile` (the nickname) | `numbers`, type, bingo, `tweet` | the poster, the "Post on X" and "My rank" (leaderboards) buttons, and the image to keep |
 
 ## The free cards
 

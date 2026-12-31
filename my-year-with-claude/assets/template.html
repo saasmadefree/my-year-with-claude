@@ -432,6 +432,7 @@
             background: var(--vif); color: var(--fond); border: 0; padding: 3cqw 4.2cqw; border-radius: 8cqw; cursor: pointer; }
   .bouton.x, .p2 .bouton.x, .p4 .bouton.x, .p6 .bouton.x { background: #0B0B0C; color: #fff; }
   .p2 .bouton, .p4 .bouton, .p6 .bouton { color: var(--creme); }
+  .boutons:has(> :nth-child(3)) .bouton { padding: 3cqw 3.7cqw; }
   .bouton:focus-visible { outline: .8cqw solid var(--plume); outline-offset: .8cqw; }
 
   /* entrées : chaque bloc [data-e] arrive en décalé */
@@ -498,6 +499,7 @@
   const scene = document.getElementById('scene'), place = document.getElementById('place');
   const fil = document.getElementById('fil'), decor = document.getElementById('decor');
   const params = new URLSearchParams(location.search), film = params.has('film');
+  const EMBED = 'embed' in document.documentElement.dataset; // affiché dans un tweet ou une autre page (<html data-embed>)
   const calme = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (film) scene.classList.add('film');
   document.title = B.titre || document.title;
@@ -519,6 +521,7 @@
   const MARQUEES = ['bingo', 'profil'];
   const LIEN_X = MARQUE.lien.replace('utm_source=skill&utm_medium=referral', 'utm_source=x&utm_medium=social').replace(/utm_content=[^&]*/, 'utm_content=bouton-poster');
   const AIDE = fr ? 'Touche à droite pour avancer · maintiens pour mettre en pause' : 'Tap right to go on · hold to pause';
+  const AIDE_EMBED = fr ? 'Clique pour la carte suivante' : 'Click for the next card';
   const aide = document.getElementById('aide');
   const AN = ((B.titre || '').match(/\d{4}/) || [String(new Date().getFullYear())])[0];
 
@@ -1153,11 +1156,14 @@
       const b = el('button', 'bouton', fr ? 'Garder l’image' : 'Save the image'), x = el('a', 'bouton x', fr ? 'Poster sur X' : 'Post on X'), bs = pose(el('div', 'boutons')); b.type = 'button';
       x.href = 'https://x.com/intent/post?text=' + encodeURIComponent(s.tweet || B.titre || '') + '&url=' + encodeURIComponent(LIEN_X); x.target = '_blank'; x.rel = 'noopener';
       b.addEventListener('click', () => image(s));
-      [b, x].forEach(e => ['pointerdown', 'pointerup', 'click'].forEach(ev => e.addEventListener(ev, q => q.stopPropagation())));
+      // « Ma place » : la page du classement montre les chiffres, et ne publie qu'après une connexion avec X
+      const place = /^https:\/\/saasmadefree\.com\//.test(s.classement || '') ? el('a', 'bouton x', fr ? 'Ma place' : 'My rank') : null;
+      if (place) { b.textContent = 'Image'; b.setAttribute('aria-label', fr ? 'Garder l’image' : 'Save the image'); place.href = s.classement; place.target = '_blank'; place.rel = 'noopener'; }
+      [b, x, ...(place ? [place] : [])].forEach(e => ['pointerdown', 'pointerup', 'click'].forEach(ev => e.addEventListener(ev, q => q.stopPropagation())));
       // la démo publique montre l'année de quelqu'un d'autre : on n'y poste rien, on va faire la sienne
       const mien = el('a', 'bouton', fr ? 'Fais le tien' : 'Make yours'); mien.href = MARQUE.lien; mien.target = '_blank'; mien.rel = 'noopener';
       ['pointerdown', 'pointerup', 'click'].forEach(ev => mien.addEventListener(ev, q => q.stopPropagation()));
-      bs.append(...(B.demo ? [mien] : [x, b])); c.append(sur(s.sur), r, bs, dit(s.texte));
+      bs.append(...(B.demo ? [mien] : [x, ...(place ? [place] : []), b])); c.append(sur(s.sur), r, bs, dit(s.texte));
       apres(() => plusTard(() => confettis(r, 70), 750));
     },
   };
@@ -1229,7 +1235,7 @@
       decor.querySelectorAll('.rond').forEach(f => f.remove());
     }
     place.replaceChildren(c);
-    aide.textContent = n === 0 && !film ? AIDE : MARQUEES.includes(s.type) ? MARQUE.page : '';
+    aide.textContent = n === 0 && !film ? (EMBED ? AIDE_EMBED : AIDE) : MARQUEES.includes(s.type) ? MARQUE.page : '';
     aide.classList.toggle('marque', n !== 0);
     [...fil.children].forEach((b, k) => { b.classList.toggle('vu', k < n); b.firstChild.style.transform = k < n ? '' : 'scaleX(0)'; });
     void c.offsetWidth; setTimeout(() => { c.classList.add('joue'); suites.forEach(f => f()); }, 40);
@@ -1264,7 +1270,8 @@
   }
 
   // un toucher pendant le rideau termine d'abord la carte en cours, puis avance d'une de plus
-  const avance = (d, x, y) => { if (enCours) enCours(); va(Math.min(S.length - 1, Math.max(0, n + d)), x, y); };
+  // dans un lecteur intégré, la dernière carte ramène à la première
+  const avance = (d, x, y) => { if (enCours) enCours(); va(EMBED && n + d >= S.length ? 0 : Math.min(S.length - 1, Math.max(0, n + d)), x, y); };
 
   function tic(t) {
     if (n >= 0 && !pause && !enCours) {
@@ -1276,13 +1283,15 @@
   }
   const fige = on => { if (on === pause) return; if (on) ecoule += performance.now() - debut; else debut = performance.now(); pause = on; };
 
+  // le tiers gauche recule, sauf sur la première carte et dans un lecteur intégré, où tout avance
+  const GAUCHE = () => n === 0 || EMBED ? 0 : 30;
   let long = false, minuteur = 0;
   scene.addEventListener('pointerdown', () => { long = false; minuteur = setTimeout(() => { long = true; fige(true); }, 220); });
   scene.addEventListener('pointerup', e => {
     clearTimeout(minuteur);
     if (long) { fige(false); return; }
     const r = scene.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 100, y = (e.clientY - r.top) / r.height * 100;
-    avance(x < 30 ? -1 : 1, x, y);
+    avance(x < GAUCHE() ? -1 : 1, x, y);
   });
   scene.addEventListener('pointercancel', () => { clearTimeout(minuteur); fige(false); });
   addEventListener('keydown', e => {

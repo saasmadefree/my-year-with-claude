@@ -45,7 +45,7 @@ Avec `monter.py bilan.json stats.json sortie.html`, les champs marqués « auto 
 | `arcade` | `sur` avec la date de départ des transcripts | `lignes` | une borne de jeu, chaque score abat un envahisseur |
 | `bingo` | | `cases`, `score` | seize cases, les mêmes pour tout le monde |
 | `profil` | `titre` (le surnom) | `code`, `axes` | les quatre lettres et le surnom |
-| `partage` | `titre`, `profil` (le surnom) | `chiffres`, `code`, `cases`, `tweet` | l'affiche, le bouton « Poster sur X » et l'image à garder |
+| `partage` | `titre`, `profil` (le surnom) | `chiffres`, `code`, `cases`, `tweet` | l'affiche, les boutons « Poster sur X » et « Ma place » (les classements), et l'image à garder |
 
 ## Les cartes libres
 
